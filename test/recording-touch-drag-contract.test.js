@@ -18,7 +18,7 @@ describe('F2 touch_drag 双侧字段契约', () => {
     expect(src).toContain('InputEventScreenDrag.new()');
     // position 拆 x/y(对齐 send_touch),relative/speed/index 直读
     expect(src).toContain('event.relative =');
-    expect(src).toContain('event.speed =');
+    expect(src).toContain('event.velocity ='); // Godot 4 name of the 3.x speed
     expect(src).toContain('"send_drag"'); // dispatch 入口(L497)
   });
 

@@ -1770,19 +1770,26 @@ func _cmd_send_drag(params: Dictionary) -> Variant:
 	if not _is_valid_touch_index(params.get("index", 0)):
 		return {"error": {"code": -1, "message": "Invalid drag index: %s (must be non-negative integer)" % str(params.get("index", 0))}}
 	var index: int = int(params.get("index", 0))
-	var relative: Array = params.get("relative", [0.0, 0.0])
-	if not (relative is Array):
-		relative = [0.0, 0.0]
-	var speed: Array = params.get("speed", [0.0, 0.0])
-	if not (speed is Array):
-		speed = [0.0, 0.0]
+	# untyped reads: a typed `var x: Array = {…}` is a runtime error that aborts the handler,
+	# leaving the request unanswered and the bridge stuck
+	var relative := _vec2_param(params.get("relative", null))
+	var speed := _vec2_param(params.get("speed", null))
 	var event := InputEventScreenDrag.new()
 	event.position = Vector2(x, y)
 	event.index = index
-	event.relative = Vector2(float(relative[0]) if relative.size() > 0 else 0.0, float(relative[1]) if relative.size() > 1 else 0.0)
-	event.speed = Vector2(float(speed[0]) if speed.size() > 0 else 0.0, float(speed[1]) if speed.size() > 1 else 0.0)
+	event.relative = relative
+	event.velocity = speed  # Godot 4 name (3.x called it speed)
 	Input.parse_input_event(event)
-	return {"success": true, "x": x, "y": y, "index": index, "relative": relative, "speed": speed}
+	return {"success": true, "x": x, "y": y, "index": index, "relative": [relative.x, relative.y], "speed": [speed.x, speed.y]}
+
+
+## [x, y] or {x, y} → Vector2; anything else → zero.
+func _vec2_param(v: Variant) -> Vector2:
+	if v is Array:
+		return Vector2(float(v[0]) if v.size() > 0 else 0.0, float(v[1]) if v.size() > 1 else 0.0)
+	if v is Dictionary:
+		return Vector2(float(v.get("x", 0.0)), float(v.get("y", 0.0)))
+	return Vector2.ZERO
 
 
 func _cmd_send_text(params: Dictionary) -> Variant:
@@ -2803,7 +2810,7 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenTouch:  # IMP-11: 触摸事件录制(对齐 recording_commands.gd :46 + _cmd_send_touch 契约)
 		_recorded_events.append({"type": "touch", "position": [event.position.x, event.position.y], "pressed": event.pressed, "index": event.index, "time_offset": time_ms})
 	elif event is InputEventScreenDrag:  # IMP-11 补全: 拖拽录制(对齐 recording_commands.gd + _cmd_send_drag 契约)
-		_recorded_events.append({"type": "touch_drag", "position": [event.position.x, event.position.y], "index": event.index, "relative": [event.relative.x, event.relative.y], "speed": [event.speed.x, event.speed.y], "time_offset": time_ms})
+		_recorded_events.append({"type": "touch_drag", "position": [event.position.x, event.position.y], "index": event.index, "relative": [event.relative.x, event.relative.y], "speed": [event.velocity.x, event.velocity.y], "time_offset": time_ms})
 
 
 ## 内联安全类型检查（替代 SafeValues 类引用，autoload 环境无法引用 safe_values.gd）
