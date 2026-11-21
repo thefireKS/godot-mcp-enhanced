@@ -91,9 +91,8 @@ const MAP: Record<string, Record<string, EditorMethodEntry>> = {
   // → GD 无此 method -32601 → headless → test-framework 硬返 EDITOR_ONLY。登记 export_*
   // 直走 GD export 分支。assert/stress 不登记(headless 可处理,无死锁)。
   validation: {
-    export_list_presets: { method: 'export_list_presets' },
-    export_get_preset: { method: 'export_get_preset' },
-    export_build: { method: 'export_build' },
+    // export_* are handled by the server (export_presets.cfg + Godot CLI): the editor's GDScript API
+    // has no preset list or export call, the plugin's handlers answered null / a stub error.
   },
   // P2-12: McpTestSuite runner. editor-only, async coroutine (290s 预算 via
   // EditorToolExecutor startOperation)。漏登记 → fallback toolName 'testing'

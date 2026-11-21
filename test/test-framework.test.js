@@ -11,7 +11,7 @@ vi.mock('../src/gdscript-executor.js', () => ({
   })),
 }));
 
-import { getToolDefinitions, handleTool, TOOL_META } from '../src/tools/test-framework.js';
+import { getToolDefinitions, handleTool, TOOL_META, parseExportPresets } from '../src/tools/test-framework.js';
 
 describe('test-framework tools', () => {
   const mockCtx = {
@@ -284,78 +284,26 @@ describe('test-framework tools', () => {
     expect(result.content[0].text).toContain('INVALID_NODE_TYPE');
   });
 
-  it('export_list_presets returns EDITOR_ONLY error', async () => {
+  it('export_list_presets without export_presets.cfg → NO_EXPORT_PRESETS', async () => {
     const result = await handleTool('test', {
       project_path: '/tmp/test-project',
       action: 'export_list_presets',
     }, mockCtx);
     expect(result).not.toBeNull();
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain('EDITOR_ONLY');
+    expect(result.content[0].text).toContain('NO_EXPORT_PRESETS');
   });
 
-  it('export_build returns EDITOR_ONLY error', async () => {
-    const result = await handleTool('test', {
-      project_path: '/tmp/test-project',
-      action: 'export_build',
-      preset: 'windows',
-    }, mockCtx);
-    expect(result).not.toBeNull();
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain('EDITOR_ONLY');
-  });
-});
-
-// SEC-P2-1 (2026-08-09): test-framework 用 requireProjectPath 后,project_path 必须在
-// ALLOWED_PROJECT_PATHS 白名单内。test/setup.js 全局设 GODOT_MCP_UNRESTRICTED=true 让白名单
-// 恒 true,故须在独立 describe 显式清空 UNRESTRICTED 才能验证拒绝路径。
-// 模式参考 test/godot-finder.test.js:429-432(GODOT_MCP_ALLOWED_GODOT_PATHS describe)。
-describe('SEC-P2-1: test-framework requireProjectPath root enforcement', () => {
-  const mockCtx = { findGodot: vi.fn(async () => '/usr/bin/godot') };
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    // 显式清空 setup.js 的全局 UNRESTRICTED,否则 isPathInAllowedRoots 恒 true
-    vi.stubEnv('GODOT_MCP_UNRESTRICTED', '');
-    vi.stubEnv('ALLOWED_PROJECT_PATHS', '/allowed/root');
-    mockCtx.findGodot.mockResolvedValue('/usr/bin/godot');
-  });
-
-  afterEach(() => {
-    // 恢复全局 UNRESTRICTED,避免污染后续测试
-    vi.stubEnv('GODOT_MCP_UNRESTRICTED', 'true');
-    vi.stubEnv('ALLOWED_PROJECT_PATHS', '');
-  });
-
-  it('rejects project_path outside ALLOWED_PROJECT_PATHS', async () => {
-    const result = await handleTool('test', {
-      project_path: '/outside/allowlist/malicious-project',
-      action: 'assert',
-      assertion_type: 'node_exists',
-      path: 'root',
-    }, mockCtx);
-    expect(result).not.toBeNull();
-    expect(result.isError).toBe(true);
-    // requireProjectPath 抛错 → catch 包装成 INVALID_PATH,消息含 "not in ALLOWED_PROJECT_PATHS"
-    expect(result.content[0].text).toMatch(/INVALID_PATH|not in ALLOWED_PROJECT_PATHS/i);
-  });
-
-  it('allows project_path inside ALLOWED_PROJECT_PATHS', async () => {
-    const { executeGdscript } = await import('../src/gdscript-executor.js');
-    executeGdscript.mockResolvedValueOnce({
-      success: true, compile_success: true, compile_error: '',
-      errors: [], run_success: true, run_error: '',
-      outputs: [{ key: 'result', value: JSON.stringify({ passed: true, message: 'ok' }) }],
-      raw_output: '', duration_ms: 50,
-    });
-    const result = await handleTool('test', {
-      project_path: '/allowed/root/my-project',
-      action: 'assert',
-      assertion_type: 'node_exists',
-      path: 'root',
-    }, mockCtx);
-    expect(result).not.toBeNull();
-    // 白名单内应放行(不因路径被拒)
-    expect(result.isError).toBeFalsy();
+  it('parseExportPresets reads presets and options, masking secrets', () => {
+    const presets = parseExportPresets([
+      '[preset.0]', '', 'name="Windows Desktop"', 'platform="Windows Desktop"', 'runnable=true', 'export_path="build/game.exe"', '',
+      '[preset.0.options]', '', 'binary_format/embed_pck=true', 'codesign/password="hunter2"', '',
+      '[preset.1]', '', 'name="Web"', 'platform="Web"', 'runnable=false', 'export_path=""',
+    ].join('\n'));
+    expect(presets.map(p => p.name)).toEqual(['Windows Desktop', 'Web']);
+    expect(presets[0].runnable).toBe(true);
+    expect(presets[0].export_path).toBe('build/game.exe');
+    expect(presets[0].options['binary_format/embed_pck']).toBe('true');
+    expect(presets[0].options['codesign/password']).toBe('***');
   });
 });

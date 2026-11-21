@@ -2,6 +2,10 @@ import type { Tool } from "@modelcontextprotocol/server";
 import type { ToolContext, ToolResult } from '../types.js';
 import { executeGdscriptTrusted } from '../gdscript-executor.js';
 import { requireProjectPath } from '../helpers.js';
+import { resolveWithinRoot } from '../core/path-utils.js';
+import { existsSync, mkdirSync, readFileSync } from 'fs';
+import { dirname, isAbsolute, join } from 'path';
+import { spawnGodot } from './spawn-helper.js';
 import { SCENE_TREE_HEADER, opsErrorResult, parseGdscriptResult, gdEscape, escapeForGdLiteral } from './shared.js';
 
 const TOOL_NAMES = ['test'] as const;
@@ -70,10 +74,10 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
   }
 
   try {
-    // Export tools: Editor-only. In Editor mode, GodotServer.ts dispatches to editorExecutor
-    // before reaching this module, so this path only fires in Headless mode.
+    // Export: presets come from export_presets.cfg, builds from the Godot CLI (the editor's
+    // GDScript API has neither a preset list nor an export call, so this runs headless in any mode).
     if (action === 'export_list_presets' || action === 'export_get_preset' || action === 'export_build') {
-      return opsErrorResult('EDITOR_ONLY', `Action "${action}" requires Editor mode. Set GODOT_MCP_MODE=editor and install the Godot plugin.`);
+      return await handleExport(action, args, ctx);
     }
 
     // SEC-P2-1 (2026-08-09 审查): 用 requireProjectPath 替代裸 validatePath + 手写 typeof 检查。
@@ -271,4 +275,71 @@ export const TOOL_META: Record<string, { readonly: boolean; long_running: boolea
 
 export async function handleTestAction(action: string, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult | null> {
   return handleTool('test', { ...args, action }, ctx);
+}
+
+
+// ─── Export (export_presets.cfg + Godot CLI) ───────────────────────────────
+
+interface ExportPreset { index: number; name: string; platform: string; runnable: boolean; export_path: string; settings: Record<string, string>; options: Record<string, string> }
+
+const SENSITIVE_EXPORT_KEY = /keystore|certificate|codesign|identity|provisioning|password|secret|token|api_key/i;
+
+/** Parse export_presets.cfg: [preset.N] settings + [preset.N.options]. Values stay as written (strings unquoted). */
+export function parseExportPresets(text: string): ExportPreset[] {
+  const presets = new Map<number, ExportPreset>();
+  let cur: Record<string, string> | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const sec = /^\[preset\.(\d+)(\.options)?\]$/.exec(line.trim());
+    if (sec) {
+      const i = Number(sec[1]);
+      if (!presets.has(i)) presets.set(i, { index: i, name: '', platform: '', runnable: false, export_path: '', settings: {}, options: {} });
+      cur = sec[2] ? presets.get(i)!.options : presets.get(i)!.settings;
+      continue;
+    }
+    if (line.startsWith('[')) { cur = null; continue; }
+    const kv = /^([^=\s][^=]*)=(.*)$/.exec(line);
+    if (!kv || !cur) continue;
+    const key = kv[1]!.trim();
+    let val = kv[2]!.trim();
+    if (/^".*"$/.test(val)) val = val.slice(1, -1).replace(/\\"/g, '"');
+    cur[key] = SENSITIVE_EXPORT_KEY.test(key) && val !== '' ? '***' : val;
+  }
+  for (const p of presets.values()) {
+    p.name = p.settings.name ?? '';
+    p.platform = p.settings.platform ?? '';
+    p.runnable = p.settings.runnable === 'true';
+    p.export_path = p.settings.export_path ?? '';
+  }
+  return [...presets.values()].sort((a, b) => a.index - b.index);
+}
+
+async function handleExport(action: string, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const projectPath = requireProjectPath(args);
+  const cfgPath = join(projectPath, 'export_presets.cfg');
+  if (!existsSync(cfgPath)) return opsErrorResult('NO_EXPORT_PRESETS', 'The project has no export_presets.cfg (add presets in Project → Export).');
+  const presets = parseExportPresets(readFileSync(cfgPath, 'utf-8'));
+  const ok = (data: unknown): ToolResult => ({ content: [{ type: 'text', text: JSON.stringify({ success: true, data }, null, 2) }] });
+  if (action === 'export_list_presets') {
+    return ok({ presets: presets.map(({ name, platform, runnable, export_path }) => ({ name, platform, runnable, export_path })), count: presets.length });
+  }
+  const name = String(args.preset ?? args.name ?? '');
+  const preset = presets.find(p => p.name === name);
+  if (!name) return opsErrorResult('INVALID_PARAMS', `preset is required (one of: ${presets.map(p => p.name).join(', ')})`);
+  if (!preset) return opsErrorResult('PRESET_NOT_FOUND', `No export preset "${name}" (have: ${presets.map(p => p.name).join(', ')})`);
+  if (action === 'export_get_preset') return ok(preset);
+
+  // export_build
+  const rawOut = String(args.output_path ?? preset.export_path ?? '');
+  if (!rawOut) return opsErrorResult('INVALID_PARAMS', `preset "${name}" has no export_path; pass output_path`);
+  const outAbs = resolveWithinRoot(projectPath, isAbsolute(rawOut) ? rawOut : rawOut.replace(/^res:\/\//, ''));
+  mkdirSync(dirname(outAbs), { recursive: true });
+  const godot = await ctx.findGodot();
+  const flag = args.debug === true ? '--export-debug' : '--export-release';
+  const r = await spawnGodot(godot, ['--headless', '--path', projectPath, flag, name, outAbs], { timeoutMs: 600_000 });
+  const tail = `${r.stdout}\n${r.stderr ?? ''}`.split('\n').filter(l => /ERROR|error|export/i.test(l)).slice(-15).join('\n');
+  if (r.timedOut) return opsErrorResult('EXPORT_TIMEOUT', 'export did not finish within 600 s');
+  if (r.exitCode !== 0 || !existsSync(outAbs)) {
+    return opsErrorResult('EXPORT_FAILED', `export of "${name}" failed (exit ${r.exitCode})${existsSync(outAbs) ? '' : ', no output file'}:\n${tail}`);
+  }
+  return ok({ preset: name, platform: preset.platform, mode: flag.slice(2), output_path: outAbs });
 }

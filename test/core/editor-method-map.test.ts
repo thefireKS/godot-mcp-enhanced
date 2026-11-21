@@ -147,12 +147,10 @@ describe('editor-method-map animation_track routing', () => {
 // → GD 无此 method -32601 → 回退 headless → test-framework 硬返 EDITOR_ONLY。登记后 editor
 // 模式直走 GD export 分支。assert/stress 不登记(继续 headless,无死锁)。
 describe('editor-method-map validation/export routing', () => {
-  it('maps export_build → export_build method', () => {
-    expect(resolveEditorMethod('validation', { action: 'export_build' })?.method).toBe('export_build');
-  });
-  it('maps export_list_presets / export_get_preset', () => {
-    expect(resolveEditorMethod('validation', { action: 'export_list_presets' })?.method).toBe('export_list_presets');
-    expect(resolveEditorMethod('validation', { action: 'export_get_preset' })?.method).toBe('export_get_preset');
+  it('export_* are not routed to the editor (served from export_presets.cfg + the Godot CLI)', () => {
+    for (const a of ['export_build', 'export_list_presets', 'export_get_preset']) {
+      expect(resolveEditorMethod('validation', { action: a })).toBeNull();
+    }
   });
   it('assert/stress 未登记 → null (走 headless,无死锁)', () => {
     expect(resolveEditorMethod('validation', { action: 'assert' })).toBeNull();
