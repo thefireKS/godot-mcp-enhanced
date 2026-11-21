@@ -4193,7 +4193,7 @@
           },
           "baseline": {
             "type": "object",
-            "description": "perf: expected performance baseline (e.g. {\"fps\": 60})"
+            "description": "perf: performance bounds (e.g. {\"fps\": 60, \"frame_time\": 0.02}): fps is a minimum, frame_time/physics_time/node_count/object_count are maximums (tolerance applies)"
           },
           "reference": {
             "type": "string",
@@ -4261,8 +4261,8 @@
       },
       "size": {
         "descBytes": 276,
-        "schemaBytes": 1936,
-        "totalBytes": 2212
+        "schemaBytes": 2047,
+        "totalBytes": 2323
       },
       "annotations": {
         "readOnlyHint": true,

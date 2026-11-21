@@ -7,7 +7,7 @@
 - securityLevel: danger-api 11 / guarded 23 / safe 11
 - risk: read 124 / write 98 / destructive 10 / process 16
 - L2 coverage: covered 0 / partial 0 / none 45
-- Token budget: tools/list ≈ 98664B / ~24666 tokens (description 17763B / schema 80901B, schema is 82%)
+- Token budget: tools/list ≈ 98775B / ~24694 tokens (description 17763B / schema 81012B, schema is 82%)
 - annotations: readOnly 10 / destructive 5 / idempotent 13
 > Note: marked read but actually spawn processes / have side effects (deliberately trusted, no confirmation): `validation.run_and_verify`, `validation.verify_delivery`
 
