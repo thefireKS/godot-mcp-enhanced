@@ -51,22 +51,37 @@ function projectUids(): Map<string, string> {
   return m;
 }
 
+/** uid tools answer outputs [{key, value: JSON string}]: the parsed value of one key. */
+function uidOutput(r: { json: any; raw: string }, key: string): any {
+  const outs: any[] = r.json?.data?.outputs ?? r.json?.outputs ?? [];
+  const o = outs.find((x) => x.key === key);
+  if (o) return typeof o.value === 'string' ? JSON.parse(o.value) : o.value;
+  const d = r.json?.data?.[key] ?? r.json?.[key] ?? r.json?.data;
+  return typeof d === 'string' ? JSON.parse(d) : d;
+}
+
 describe('8. uid knows scene/resource headers and .import files', () => {
   test('uid_scan reports no false "missing"', async () => {
-    const r = await mcp.call('uid', { action: 'uid_scan', limit: 5000 });
+    const r = await mcp.call('uid', { action: 'uid_scan', limit: 500 });
     expect(isFailure(r), r.raw).toBe(false);
-    const missing: string[] = (r.json?.data?.missing ?? r.json?.missing ?? []).map((x: any) => (typeof x === 'string' ? x : x.path));
+    const scan = uidOutput(r, 'scan');
+    expect(scan?.total_resources, r.raw.slice(0, 600)).toBeGreaterThan(100);
+    const missing: string[] = (scan.missing ?? []).map((x: any) => (typeof x === 'string' ? x : x.path));
     const uids = projectUids();
     const known = new Set(uids.values());
+    console.info(`[uid_scan] resources=${scan.total_resources} missing=${scan.missing_count} orphans=${scan.orphan_count}`);
     const falseMissing = missing.filter((p) => known.has(p.startsWith('res://') ? p : 'res://' + p));
     expect(falseMissing.slice(0, 20), `${falseMissing.length} false missing`).toEqual([]);
   });
 
   test('uid_check_refs reports no false "dangling"', async () => {
-    const r = await mcp.call('uid', { action: 'uid_check_refs', limit: 5000 });
+    const r = await mcp.call('uid', { action: 'uid_check_refs', limit: 500 });
     expect(isFailure(r), r.raw).toBe(false);
-    const dangling: any[] = r.json?.data?.dangling ?? r.json?.dangling ?? [];
+    const refs = uidOutput(r, 'refs');
+    expect(refs?.total_refs, r.raw.slice(0, 600)).toBeGreaterThan(100);
+    const dangling: any[] = refs.dangling ?? [];
     const uids = projectUids();
+    console.info(`[uid_check_refs] refs=${refs.total_refs} known=${refs.known_uids} dangling=${refs.dangling_count}`);
     const falseDangling = dangling.filter((d) => uids.has(d.uid ?? d));
     expect(falseDangling.slice(0, 20), `${falseDangling.length} false dangling of ${dangling.length}`).toEqual([]);
   });
