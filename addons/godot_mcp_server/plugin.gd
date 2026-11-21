@@ -8,7 +8,23 @@ var instance_registry: Node
 # CMP-14 (2026-08-09): debugger bridge(EditorDebuggerPlugin 子类,Phase 2/3 调试器集成)
 var _debugger_bridge: EditorDebuggerPlugin
 
+## Command-line runs that load the editor only to do one job and quit (export, import, doc dump):
+## starting the server there would overwrite the running editor's .godot/mcp_editor.key and then
+## delete it on exit, cutting every MCP client off the real editor.
+const ONE_SHOT_FLAGS := ["--export-release", "--export-debug", "--export-pack", "--export-patch",
+	"--import", "--doctool", "--dump-extension-api", "--dump-gdextension-interface", "--check-only"]
+
+
+static func is_one_shot_run() -> bool:
+	for arg in OS.get_cmdline_args():
+		if arg in ONE_SHOT_FLAGS:
+			return true
+	return false
+
+
 func _enter_tree() -> void:
+	if is_one_shot_run():
+		return
 	websocket_server = preload("websocket_server.gd").new()
 	websocket_server.name = "MCPServer"
 	websocket_server.setup(self)
