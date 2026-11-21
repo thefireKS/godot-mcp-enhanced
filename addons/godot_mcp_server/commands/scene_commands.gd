@@ -117,8 +117,10 @@ func handle_save_scene(params: Dictionary) -> Dictionary:
 		err = OK if FileAccess.file_exists(abs_path) else FAILED
 		save_method = "save_scene_as"
 	else:
-		err = ei.save_scene()
-		save_method = "save_scene"
+		# Not ei.save_scene(): the editor's save also writes every external resource it holds
+		# modified (a @tool script or the inspector touching a .tres), files nobody asked for.
+		err = _save_only_scene(ei, root, normalized)
+		save_method = "pack"
 
 	if err != OK:
 		# GD-R8 (2026-08-08): save_scene_as 是 void 调用只能靠 file_exists 推断,error_string(FAILED) 无信息。
@@ -129,6 +131,20 @@ func handle_save_scene(params: Dictionary) -> Dictionary:
 
 	return {"result": {"status": "saved", "path": normalized, "method": save_method}}
 
+
+
+## Write just this scene's file, then reload it so the editor matches the disk
+## (no "unsaved" mark, no "changed on disk" prompt; the scene's undo history is cleared).
+func _save_only_scene(ei: EditorInterface, root: Node, path: String) -> int:
+	var packed := PackedScene.new()
+	var err := packed.pack(root)
+	if err != OK:
+		return err
+	err = ResourceSaver.save(packed, path)
+	if err != OK:
+		return err
+	ei.reload_scene_from_path(path)
+	return OK
 
 func handle_instance_scene(params: Dictionary) -> Dictionary:
 	var scene_path: String = params.get("scene_path", "")

@@ -2,7 +2,8 @@
  * Scene writes with the editor connected (tests 1, 4, 5, 6).
  * The editor has res://_mcp_probe/Open.tscn open; writes name another scene_path.
  */
-import { Mcp, findNode, isFailure, labDirt, parseTscnNodes, readLab, resetProbe, restoreLab, clearProbe } from './harness.js';
+import { spawnSync } from 'node:child_process';
+import { LAB, Mcp, findNode, isFailure, labDirt, parseTscnNodes, readLab, resetProbe, restoreLab, clearProbe } from './harness.js';
 import { DATA, ENTITY, ENTITY_SCRIPT, P, TOOLED, writeFixtures, FILES } from './fixtures.js';
 
 const mcp = new Mcp();
@@ -207,7 +208,15 @@ describe('6. save_scene writes only its own scene', () => {
     const dirt = labDirt();
     expect(dirt.filter((l) => !l.endsWith('scenes/levels/TrackA.tscn')), 'other files written by save_scene').toEqual([]);
     expect(readLab(LEVEL)).toContain('McpProbeMarker');
+    // only the new node's lines are added; nothing of the level is rewritten
+    const diff = spawnSync('git', ['-C', LAB, 'diff', '-U0', '--', 'scenes/levels/TrackA.tscn'], { encoding: 'utf8' }).stdout;
     restoreLab();
+    const changed = diff.split('\n').filter((l) => /^[+-](?![+-])/.test(l));
+    const added = new Set(changed.filter((l) => l.startsWith('+')).map((l) => l.slice(1)));
+    // a "-x / +x" pair is only the end-of-file newline
+    const removed = changed.filter((l) => l.startsWith('-') && !added.has(l.slice(1)));
+    expect(removed, diff.slice(0, 2000)).toEqual([]);
+    expect(changed.filter((l) => l.startsWith('+') && l.length > 1).length, diff.slice(0, 2000)).toBeLessThanOrEqual(2);
     await openProbe(P.open); // TrackA reverted on disk; drop it from the editor
   });
 
