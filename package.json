@@ -42,6 +42,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:regression": "vitest run test/regression",
+    "test:stalopxa": "npm run build && vitest run -c vitest.stalopxa.config.ts",
     "score": "node build/scoring/cli.js",
     "score:gate": "node build/scoring/cli.js gate",
     "score:pr-comment": "node build/scoring/cli.js pr-comment",
@@ -80,6 +81,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "^2.0.0",
     "@types/node": "^20.11.24",
     "@types/pngjs": "^6.0.5",
     "@types/ws": "^8.18.1",

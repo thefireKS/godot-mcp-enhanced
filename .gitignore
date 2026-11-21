@@ -59,3 +59,4 @@ test/fixtures/real-project/addons/
 test/fixtures/real-project/GeneratedAssets/
 .tmp-qa-debug/
 .tmp-qa-e2e-reports/
+test/e2e-stalopxa/.editor.log
