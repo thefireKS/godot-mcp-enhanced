@@ -985,8 +985,7 @@ describe('ToolDispatcher.handleCall', () => {
     expect(parsed.error_code).toBe('INTERNAL');
     expect(parsed.error_category).toBe('internal');
     expect(parsed.retryable).toBe(false);
-    expect(parsed.error).toBe('Internal error');
-    expect(parsed.error).not.toContain('boom');        // err.message 不外泄
+    expect(parsed.error).toBe('Internal error: boom with ~/path'); // the reason, home redacted
     expect(parsed.error).not.toContain('secret');      // PII 路径不外泄
     expect(parsed.trace_id).toMatch(/^[0-9a-f]{16}$/); // G2 trace_id 注入
   });

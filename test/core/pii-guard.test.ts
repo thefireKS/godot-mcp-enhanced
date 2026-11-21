@@ -1,6 +1,5 @@
-// PII 护栏(G2 收尾)测试:验证 editor/middleware 路径的 catch 不外泄 err.message。
-// GDScript 报错常含绝对路径/项目名 = PII,headless 主路径已有 classifyError 护栏
-// (ToolDispatcher.ts),本测试覆盖本轮扩展到的 EditorToolExecutor + middleware 兜底。
+// Error text in editor/middleware catches: the reason reaches the client (a bare
+// "Internal error" hid every cause), with the user's home directory redacted to "~".
 import { describe, it, expect, vi } from 'vitest';
 
 // mock logger(避免真实文件 IO + 测试隔离;debug/error 调用应为 no-op)
@@ -24,24 +23,24 @@ function makeConn(rejectErr: unknown): EditorConnection {
   } as unknown as EditorConnection;
 }
 
-describe('PII 护栏(G2 收尾): editor/middleware catch 不外泄 err.message', () => {
-  it('EditorToolExecutor 主 catch(非连接错误): 响应不含 err.message 的 PII 路径/项目名', async () => {
-    const pii = 'res://SecretProj/scenes/main.gd:42 - Parse Error: undefined var';
-    const executor = new EditorToolExecutor(makeConn(new Error(pii)));
+describe('editor/middleware catches: reason reaches the client, home redacted', () => {
+  it('EditorToolExecutor 主 catch(非连接错误): the reason is kept, home path redacted', async () => {
+    const msg = 'res://scenes/main.gd:42 - Parse Error: undefined var at /Users/alice/proj';
+    const executor = new EditorToolExecutor(makeConn(new Error(msg)));
     const result = await executor.execute('add_node', { node_path: 'root', node_type: 'Node', node_name: 'X' });
     const text = (result.content?.[0] as { text?: string } | undefined)?.text ?? '';
-    expect(text).not.toContain('SecretProj');
-    expect(text).not.toContain('main.gd');
-    expect(text).not.toContain('Parse Error');
+    expect(text).toContain('Parse Error: undefined var');
+    expect(text).toContain('res://scenes/main.gd:42');
+    expect(text).not.toContain('alice');
   });
 
-  it('EditorToolExecutor sync_start catch: 响应不含 PII', async () => {
-    const pii = 'res://Hidden/internal_path.gd:5 fail';
-    const executor = new EditorToolExecutor(makeConn(new Error(pii)));
+  it('EditorToolExecutor sync_start catch: reason kept, home path redacted', async () => {
+    const msg = 'cannot open /home/bob/internal_path.gd';
+    const executor = new EditorToolExecutor(makeConn(new Error(msg)));
     const result = await executor.execute('editor', { action: 'sync_start' });
     const text = (result.content?.[0] as { text?: string } | undefined)?.text ?? '';
-    expect(text).not.toContain('Hidden');
-    expect(text).not.toContain('internal_path');
+    expect(text).toContain('internal_path.gd');
+    expect(text).not.toContain('bob');
   });
 
   it('EditorToolExecutor 连接错误(回归): 保留连接语义 + editor_disconnected/do_not_retry 标志', async () => {
@@ -55,8 +54,8 @@ describe('PII 护栏(G2 收尾): editor/middleware catch 不外泄 err.message',
     expect(parsed.do_not_retry).toBe(true);
   });
 
-  it('middleware executeTool 兜底 catch: 响应不含 err.message PII', async () => {
-    const pii = 'res://bar/TopSecret/fail.gd:1';
+  it('middleware executeTool 兜底 catch: reason kept, home path redacted', async () => {
+    const msg = 'res://bar/fail.gd:1 failed in C:\\Users\\carol\\game';
     const ctx: DispatchContext = {
       toolName: 'script',
       args: {},
@@ -64,10 +63,10 @@ describe('PII 护栏(G2 收尾): editor/middleware catch 不外泄 err.message',
       phase: 'before',
       traceId: 't1',
     };
-    const throwFn = async (): Promise<HandlerResult> => { throw new Error(pii); };
+    const throwFn = async (): Promise<HandlerResult> => { throw new Error(msg); };
     const result = await executeMiddleware([], ctx, throwFn);
     const text = (result.content?.[0] as { text?: string } | undefined)?.text ?? '';
-    expect(text).not.toContain('TopSecret');
-    expect(text).not.toContain('res://bar');
+    expect(text).toContain('res://bar/fail.gd:1');
+    expect(text).not.toContain('carol');
   });
 });

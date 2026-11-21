@@ -134,7 +134,7 @@ export async function handleTool(
       const spErr = requireScenePath(args.scene_path);
       if (spErr) return spErr;
       const sp = resolveWithinRoot(requireProjectPath(args), normalizeUserProjectPath(args.scene_path as string));
-      if (!existsSync(sp)) return textResult(`Scene file not found: ${sp}`);
+      if (!existsSync(sp)) return opsErrorResult('FILE_NOT_FOUND', `Scene file not found: ${sp}`);
       const content = readFileSync(sp, 'utf-8');
       if (args.summary_only) return textResult(parseTscnSummary(content));
       const parsed = parseTscn(content);

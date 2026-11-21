@@ -4,7 +4,7 @@ import type { ToolResult } from '../types.js';
 import { resolveEditorMethod } from './editor-method-map.js';
 import type { HealthMonitor } from './health-monitor.js';
 import { opsErrorResult } from './shared/errors.js';
-import { classifyError } from './tool-errors.js';
+import { classifyError, redactUserPaths } from './tool-errors.js';
 import { getLogger } from './logger.js';
 
 export class EditorToolExecutor {
@@ -174,7 +174,10 @@ export class EditorToolExecutor {
       // PII 护栏(G2 收尾): 连接错误 message 是连接语义(Not connected 等,非 PII),客户端需识别;
       // 非连接错误(GDScript 报错等)可能含绝对路径/项目名 = PII,用 classifyError 的 safeMessage。
       const classified = classifyError(err);
-      const safeErrorText = isConnectionError ? message : classified.safeMessage;
+      // A plugin error (numeric JSON-RPC code) carries the plugin's own message, meant for the client.
+      const safeErrorText = isConnectionError
+        ? message
+        : typeof errCode === 'number' ? redactUserPaths(message) : classified.safeMessage;
       if (!isConnectionError) {
         // 完整 message 仅 log 到 server(诊断不丢),不外传 client
         getLogger().debug('editor', `Editor tool error [${classified.category}/${classified.code}]: ${message}`);

@@ -245,7 +245,7 @@ describe('EditorToolExecutor sync lifecycle (mocked conn)', () => {
     expect(parsed.buffered_changes).toHaveLength(1);
     // G2 PII 护栏: warning 用 classifyError 的 safeMessage(原生 Error → 'Internal error'),
     // 不外泄 err.message;本测试核心是 buffered_changes 仍返回(上行断言)。
-    expect(parsed.warning).toBe('Internal error');
+    expect(parsed.warning).toBe('Internal error: Stop failed');
   });
 });
 

@@ -125,8 +125,7 @@ describe('executeMiddleware', () => {
     expect(result.isError).toBe(true);
     // G2 PII 护栏: catch 用 classifyError 的 safeMessage,不外泄 err.message('before boom')
     const beforeText = (result.content[0] as { type: string; text: string }).text;
-    expect(beforeText).toContain('Internal error');
-    expect(beforeText).not.toContain('before boom');
+    expect(beforeText).toContain('Internal error: before boom');
   });
 
   it('catches tool execution errors', async () => {
@@ -137,8 +136,7 @@ describe('executeMiddleware', () => {
     expect(result.isError).toBe(true);
     // G2 PII 护栏: 兜底 catch 用 safeMessage,不外泄 err.message('tool crashed')
     const execText = (result.content[0] as { type: string; text: string }).text;
-    expect(execText).toContain('Internal error');
-    expect(execText).not.toContain('tool crashed');
+    expect(execText).toContain('Internal error: tool crashed');
   });
 });
 

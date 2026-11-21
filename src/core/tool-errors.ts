@@ -14,6 +14,7 @@
  */
 
 import { randomUUID } from 'crypto';
+import { homedir } from 'os';
 
 export type ErrorCategory =
   | 'validation'
@@ -129,8 +130,24 @@ export function classifyError(err: unknown): ClassifiedError {
       safeMessage: err.safeMessage,
     };
   }
-  // 原生 Error / string / 其它:固定 internal + 安全 message,绝不外泄 err.message
-  return { category: 'internal', retryable: false, code: 'INTERNAL', safeMessage: 'Internal error' };
+  // 原生 Error / string / 其它: internal. The reason reaches the client (a bare "Internal error"
+  // left the user digging in the server log for every failure); user home paths are redacted.
+  const reason = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const safeMessage = reason ? `Internal error: ${redactUserPaths(reason)}` : 'Internal error';
+  return { category: 'internal', retryable: false, code: 'INTERNAL', safeMessage };
+}
+
+/**
+ * Replace user home directories in a message with "~" (the user name is the PII part;
+ * the rest of a path is what makes an error actionable).
+ */
+export function redactUserPaths(msg: string): string {
+  let out = msg;
+  const home = homedir();
+  if (home && home.length > 1) out = out.split(home).join('~');
+  return out
+    .replace(/\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\s"']+/g, '~')
+    .replace(/\/(?:Users|home)\/[^/\s"']+/g, '~');
 }
 
 /** Generate a 16-hex trace id(对齐 xulek `_new_trace_id`,AI 易读)。单 server 不用 W3C traceparent。 */

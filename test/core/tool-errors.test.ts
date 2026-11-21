@@ -56,24 +56,25 @@ describe('classifyError — 7 类结构化分类', () => {
 });
 
 // ─── PII 护栏(核心)──────────────────────────────────────────────────────────
-describe('classifyError — PII 护栏(绝不读 err.message 进 safeMessage)', () => {
-  it('原生 Error 含路径 → 兜底 internal + 固定 safeMessage,不含原 message', () => {
+describe('classifyError — the reason reaches the client, user home paths redacted', () => {
+  it('原生 Error 含路径 → internal + reason, user directory replaced by ~', () => {
     const secret = 'D:\\Users\\secret\\project';
     const r = classifyError(new Error(`Path resolution failed at ${secret}`));
-    expect(r).toEqual({ category: 'internal', retryable: false, code: 'INTERNAL', safeMessage: 'Internal error' });
-    // 关键断言:safeMessage 绝不含原 message 里的 PII 路径
-    expect(r.safeMessage).not.toContain(secret);
-    expect(r.safeMessage).not.toContain('Path resolution failed');
+    expect(r.category).toBe('internal');
+    expect(r.code).toBe('INTERNAL');
+    expect(r.safeMessage).toBe('Internal error: Path resolution failed at ~\\project');
+    expect(r.safeMessage).not.toContain('secret');
   });
 
   it('原生 Error 含用户名 → safeMessage 不含', () => {
     const r = classifyError(new Error('cannot access /home/alice/.config'));
-    expect(r.safeMessage).toBe('Internal error');
+    expect(r.safeMessage).toBe('Internal error: cannot access ~/.config');
     expect(r.safeMessage).not.toContain('alice');
   });
 
-  it('非 Error 值(string/null/undefined/object)兜底 internal', () => {
-    for (const v of ['a string', null, undefined, { foo: 1 }, 42]) {
+  it('a string is the reason; other values fall back to a bare internal error', () => {
+    expect(classifyError('a string').safeMessage).toBe('Internal error: a string');
+    for (const v of [null, undefined, { foo: 1 }, 42]) {
       const r = classifyError(v);
       expect(r.category).toBe('internal');
       expect(r.retryable).toBe(false);
