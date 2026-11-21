@@ -395,6 +395,7 @@ async function _doConnect(timeout: number): Promise<Socket> {
           if (!authDone && resp.result?.authenticated === false) {
             clearTimeout(timer);
             sock.destroy();
+            _cachedSecret = null;
             reject(new BridgeNotConnectedError('Bridge auth rejected: secret mismatch (authenticated=false). Re-run the game or check the bridge secret file.'));
             return;
           }
@@ -480,6 +481,11 @@ async function _doConnect(timeout: number): Promise<Socket> {
   });
 }
 
+function isStaleSecretError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : '';
+  return msg.startsWith('Bridge auth failed (-32001)') || msg.startsWith('Bridge auth rejected: secret mismatch');
+}
+
 /** Ensure we have an authenticated persistent connection, serializing concurrent attempts. */
 function _ensureConnection(timeout: number): Promise<Socket> {
   if (_socket && _socketAuthenticated && !_socket.destroyed && _socket.writable) {
@@ -487,6 +493,9 @@ function _ensureConnection(timeout: number): Promise<Socket> {
   }
   if (_connectionLock) return _connectionLock;
   _connectionLock = _doConnect(timeout)
+    // Each game launch writes a new secret while ours stays cached for 5 min: a stale secret
+    // fails auth (and is dropped from the cache), so try once more with the one on disk.
+    .catch((err: unknown) => (isStaleSecretError(err) ? _doConnect(timeout) : Promise.reject(err)))
     .then(sock => {
       if (_socket !== sock || !_socketAuthenticated) {
         throw new Error('Connection invalidated during setup');
