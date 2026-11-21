@@ -161,7 +161,13 @@ describe('validation extras', () => {
   test('export_build exports a preset to the path given', async () => {
     const preset = /^\[preset\.\d+\]\s*\n\s*name="([^"]+)"/m.exec(readLab('res://export_presets.cfg'))![1];
     const out = join(PROBE_DIR, 'export', 'game.exe');
+    const keyFile = join(LAB, '.godot', 'mcp_editor.key');
+    const key = readFileSync(keyFile, 'utf8');
     const r = await mcp.call('validation', { action: 'export_build', preset, output_path: out }, 300_000);
+    // the export's own Godot loads the addon too: it must not touch the running editor's key
+    expect(existsSync(keyFile), 'editor key deleted by the export run').toBe(true);
+    expect(readFileSync(keyFile, 'utf8')).toBe(key);
+    expect(isFailure(await mcp.call('godot_get_context', {}))).toBe(false);
     expect(isFailure(r), r.raw.slice(0, 1500)).toBe(false);
     expect(existsSync(out), r.raw.slice(0, 800)).toBe(true);
     expect(readFileSync(out).subarray(0, 2).toString()).toBe('MZ'); // a Windows executable
@@ -192,20 +198,18 @@ describe('audit, self_update, manage_tools', () => {
   });
 
   test('self_update update installs this build\'s addon into the project', async () => {
-    const addon = join(LAB, 'addons', 'godot_mcp_server');
-    const keep = join(PROBE_DIR, 'addon_backup');
-    cpSync(addon, keep, { recursive: true });
-    try {
-      rmSync(join(addon, 'commands', 'engine_commands.gd'));
-      const r = await mcp.call('self_update', { action: 'update' });
-      expect(isFailure(r), r.raw).toBe(false);
-      const want = readFileSync(join(REPO, 'addons', 'godot_mcp_server', 'commands', 'engine_commands.gd'));
-      expect(createHash('sha1').update(readFileSync(join(addon, 'commands', 'engine_commands.gd'))).digest('hex'))
-        .toBe(createHash('sha1').update(want).digest('hex'));
-    } finally {
-      rmSync(addon, { recursive: true, force: true });
-      cpSync(keep, addon, { recursive: true });
-    }
+    // a throwaway project inside the lab (the editor skips folders with their own project.godot),
+    // so the live editor's addon is never rewritten under it
+    const proj = join(PROBE_DIR, 'proj');
+    const addon = join(proj, 'addons', 'godot_mcp_server');
+    cpSync(join(REPO, 'addons', 'godot_mcp_server'), addon, { recursive: true });
+    writeLab('res://_mcp_probe/proj/project.godot', 'config_version=5\n\n[application]\n\nconfig/name="probe"\n');
+    rmSync(join(addon, 'commands', 'engine_commands.gd'));
+    const r = await mcp.call('self_update', { action: 'update', project_path: proj });
+    expect(isFailure(r), r.raw).toBe(false);
+    const want = readFileSync(join(REPO, 'addons', 'godot_mcp_server', 'commands', 'engine_commands.gd'));
+    expect(createHash('sha1').update(readFileSync(join(addon, 'commands', 'engine_commands.gd'))).digest('hex'))
+      .toBe(createHash('sha1').update(want).digest('hex'));
   });
 
   test('manage_tools list_groups / sync / migrate / deactivate / activate', async () => {
