@@ -1180,9 +1180,16 @@ func _cmd_get_node_properties(params: Dictionary) -> Variant:
 	var node := get_node_or_null(path)
 	if node == null:
 		return {"error": {"code": -1, "message": "Node not found: %s" % path}}
+	# properties: optional list of names to read (default: every property)
+	var wanted: Array = params.get("properties", []) if params.get("properties", []) is Array else []
 	var props: Dictionary = {}
 	for prop in node.get_property_list():
 		var name: String = prop["name"]
+		# inspector categories/groups are not properties (they read back as null)
+		if int(prop.get("usage", 0)) & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP):
+			continue
+		if not wanted.is_empty() and not (name in wanted):
+			continue
 		if name.begins_with("_") or name.begins_with("theme_override") or name in BLOCKED_PROPERTIES:
 			continue
 		var val: Variant = node.get(name)
@@ -1196,7 +1203,14 @@ func _cmd_get_node_properties(params: Dictionary) -> Variant:
 		if not _is_safe_value(val):
 			continue
 		props[name] = val
-	return {"properties": props, "node": path}
+	var result := {"properties": props, "node": path}
+	var missing: Array = []
+	for w in wanted:
+		if not props.has(String(w)):
+			missing.append(String(w))
+	if not missing.is_empty():
+		result["missing"] = missing  # unknown, private or blocked names
+	return result
 
 
 func _cmd_get_node_layout(params: Dictionary) -> Variant:
