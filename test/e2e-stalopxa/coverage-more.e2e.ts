@@ -67,13 +67,17 @@ describe('scene quick_scene, detach_instance, merge_scene', () => {
   });
 
   test('detach_instance and merge_scene refuse a scene open in the editor', async () => {
-    await openScene(HOST);
-    const d = await mcp.call('scene', { action: 'detach_instance', scene_path: HOST, node_path: 'Placed' });
+    // its own copy: the editor keeps an opened scene in a tab for the rest of the run
+    const GUARDED = 'res://_mcp_probe/HostGuarded.tscn';
+    const text = FILES['Host.tscn'].replace('name="Host"', 'name="HostGuarded"');
+    writeLab(GUARDED, text);
+    await openScene(GUARDED);
+    const d = await mcp.call('scene', { action: 'detach_instance', scene_path: GUARDED, node_path: 'Placed' });
     expect(isFailure(d), d.raw).toBe(true);
-    writeLab('res://_mcp_probe/Theirs.tscn', '[gd_scene format=3]\n\n[node name="Host" type="Node2D"]\n\n[node name="X" type="Node2D" parent="."]\n');
-    const m = await mcp.call('scene', { action: 'merge_scene', scene_path: HOST, new_path: 'res://_mcp_probe/Theirs.tscn' });
+    writeLab('res://_mcp_probe/Theirs.tscn', '[gd_scene format=3]\n\n[node name="HostGuarded" type="Node2D"]\n\n[node name="X" type="Node2D" parent="."]\n');
+    const m = await mcp.call('scene', { action: 'merge_scene', scene_path: GUARDED, new_path: 'res://_mcp_probe/Theirs.tscn' });
     expect(isFailure(m), m.raw).toBe(true);
-    expect(readLab(HOST)).toBe(FILES['Host.tscn']);
+    expect(readLab(GUARDED)).toBe(text);
     await openScene('res://scenes/track/FinishLine.tscn');
   });
 });
