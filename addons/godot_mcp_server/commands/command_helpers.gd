@@ -124,6 +124,16 @@ static func parse_vec3(v: Variant) -> Vector3:
 ## Fixes instance_scene properties.position / set_instance_property Vector3 set
 ## (asset create/batch already worked via parse_vec3; scene tools did not).
 static func coerce_value_for_property(obj: Object, prop_name: String, val: Variant) -> Variant:
+	# {x, y[, z, w]} / {r, g, b[, a]} → the component array the branch below converts
+	if val is Dictionary:
+		var as_arr := _dict_components(val)
+		if not as_arr.is_empty():
+			val = as_arr
+	# "Vector2(1, 2)" / "Color(1, 0, 0, 1)" literals for a math-typed property
+	if val is String and obj.get(prop_name) != null and typeof(obj.get(prop_name)) >= TYPE_VECTOR2 and typeof(obj.get(prop_name)) <= TYPE_COLOR:
+		var parsed: Variant = str_to_var(val)
+		if typeof(parsed) == typeof(obj.get(prop_name)):
+			return parsed
 	if val is Array:
 		var current = obj.get(prop_name)
 		if current != null:
@@ -154,6 +164,38 @@ static func coerce_value_for_property(obj: Object, prop_name: String, val: Varia
 						return Quaternion(float(val[0]), float(val[1]), float(val[2]), float(val[3]))
 	return val
 
+
+
+static func _dict_components(d: Dictionary) -> Array:
+	for keys in [["x", "y", "z", "w"], ["r", "g", "b", "a"]]:
+		if not d.has(keys[0]) or not d.has(keys[1]):
+			continue
+		var out: Array = []
+		for k in keys:
+			if d.has(k):
+				out.append(d[k])
+			else:
+				break
+		return out
+	return []
+
+
+## Whether set(prop, v) will take v for a property of type t (Godot converts these itself).
+static func _assignable(v: Variant, t: int) -> bool:
+	var vt := typeof(v)
+	if vt == t or t == TYPE_NIL:
+		return true
+	var nums := [TYPE_INT, TYPE_FLOAT]
+	if t in nums and vt in nums:
+		return true
+	var strs := [TYPE_STRING, TYPE_STRING_NAME, TYPE_NODE_PATH]
+	if t in strs and vt in strs:
+		return true
+	if t >= TYPE_PACKED_BYTE_ARRAY and vt == TYPE_ARRAY:
+		return true
+	if t == TYPE_ARRAY and vt >= TYPE_PACKED_BYTE_ARRAY:
+		return true
+	return false
 
 ## C12: 查属性的 PROPERTY_USAGE_* flag（via get_property_list）。
 ## 用于 edit_node / set_instance_property 判断属性是否只读。
@@ -239,6 +281,9 @@ static func coerce_property_value(obj: Object, prop: String, val: Variant) -> Di
 	else:
 		# 非 TYPE_OBJECT：Array 走数学类型 coerce（Vector2/3/Color...），非 Array 透传
 		coerced = coerce_value_for_property(obj, prop, val)
+		# set() silently ignores a value of the wrong type: report it instead of counting it applied
+		if not _assignable(coerced, prop_type):
+			return {"ok": false, "value": null, "error": "Cannot convert %s to %s for %s" % [JSON.stringify(val), type_string(prop_type), prop]}
 	return {"ok": true, "value": coerced, "error": ""}
 
 
