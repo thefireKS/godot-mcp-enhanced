@@ -107,7 +107,7 @@ describe('validation extras', () => {
     expect(JSON.stringify(yes.json), yes.raw).toMatch(/"passed":true/);
     const no = await mcp.call('validation', { action: 'assert', assertion_type: 'node_exists', path: 'GameSelect/Footer/Nope' });
     expect(JSON.stringify(no.json), no.raw).toMatch(/"passed":false/);
-    const prop = await mcp.call('validation', { action: 'assert', assertion_type: 'property_equals', path: 'GameSelect/Footer/Quit', property: 'text', value: 'MENU_QUIT' });
+    const prop = await mcp.call('validation', { action: 'assert', assertion_type: 'property_equals', path: 'GameSelect/Footer/Quit', property: 'text', expected: 'MENU_QUIT' });
     expect(JSON.stringify(prop.json), prop.raw).toMatch(/"passed":true/);
     const count = await mcp.call('validation', { action: 'assert', assertion_type: 'node_count', parent: 'GameSelect/Footer', count: 2 });
     expect(JSON.stringify(count.json), count.raw).toMatch(/"passed":true/);
@@ -139,11 +139,12 @@ describe('validation extras', () => {
   test('verify_delivery passes a working scene and fails one whose script does not parse', async () => {
     const ok = await mcp.call('validation', { action: 'verify_delivery', scope: 'scene', scene_path: 'scenes/track/FinishLine.tscn' });
     expect(isFailure(ok), ok.raw.slice(0, 1500)).toBe(false);
+    expect(ok.json?.passed ?? ok.json?.data?.passed, ok.raw.slice(0, 1500)).toBe(true);
     writeLab('res://_mcp_probe/broken.gd', 'extends Node\n\nfunc f() -> int:\n\treturn 1 +* ]\n');
     writeLab('res://_mcp_probe/Broken.tscn', '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://_mcp_probe/broken.gd" id="1"]\n\n[node name="Broken" type="Node"]\nscript = ExtResource("1")\n');
     const bad = await mcp.call('validation', { action: 'verify_delivery', scope: 'scene', scene_path: '_mcp_probe/Broken.tscn' });
-    expect(isFailure(bad), bad.raw.slice(0, 1500)).toBe(true);
-    expect(bad.raw).toMatch(/broken\.gd/);
+    expect(bad.json?.passed ?? bad.json?.data?.passed, bad.raw.slice(0, 1500)).toBe(false);
+    expect(bad.raw).toMatch(/Parse Error/);
   });
 
   test('export_list_presets / export_get_preset read export_presets.cfg', async () => {
@@ -241,9 +242,10 @@ describe('screenshot analyze / diff', () => {
     const b = join(LAB, 'icon_cart.png');
     const same = await mcp.call('screenshot', { action: 'diff', image_a: a, image_b: a });
     expect(isFailure(same), same.raw).toBe(false);
-    expect(same.json?.data?.diff_pixels ?? same.json?.diff_pixels, same.raw).toBe(0);
+    const px = (raw: string) => Number(/diff_pixels"?:\s*(\d+)/.exec(raw)?.[1]);
+    expect(px(same.raw), same.raw).toBe(0);
     const other = await mcp.call('screenshot', { action: 'diff', image_a: a, image_b: b });
     expect(isFailure(other), other.raw).toBe(false);
-    expect(other.json?.data?.diff_pixels ?? other.json?.diff_pixels, other.raw).toBeGreaterThan(0);
+    expect(px(other.raw), other.raw).toBeGreaterThan(1000);
   });
 });
