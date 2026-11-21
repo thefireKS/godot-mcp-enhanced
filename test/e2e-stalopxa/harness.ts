@@ -10,7 +10,7 @@
  * the game with this repo's addon synced in and `godot_mcp/editor_port=9092`.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -85,6 +85,22 @@ export function restoreLab(): void {
 export function resetProbe(): void {
   rmSync(PROBE_DIR, { recursive: true, force: true });
   mkdirSync(PROBE_DIR, { recursive: true });
+}
+
+/** Files the run leaves in ~/.godot-mcp: editor instance records and qa reports of the lab. */
+export function clearUserState(): void {
+  const base = join(homedir(), '.godot-mcp');
+  for (const [dir, test] of [
+    ['instances', (t: string) => t.includes(LAB)],
+    ['qa-reports', (t: string) => t.includes(LAB)],
+  ] as const) {
+    const d = join(base, dir);
+    if (!existsSync(d)) continue;
+    for (const f of readdirSync(d)) {
+      const p = join(d, f);
+      try { if (test(readFileSync(p, 'utf8'))) rmSync(p, { force: true }); } catch { /* not a file */ }
+    }
+  }
 }
 
 export function clearProbe(): void {
@@ -245,6 +261,9 @@ export class Mcp {
       GODOT_MCP_ALLOW_UNSAFE: 'true',
       GODOT_MCP_ALLOW_UNSAFE_CONFIRM: 'true',
       GODOT_PATH: godotPath(),
+      // the bridge's first connection otherwise opens a Terminal.app window with the dashboard,
+      // one per server process — they pile up over runs
+      GODOT_MCP_NO_DASHBOARD: '1',
       ...extraEnv,
     };
     this.transport = new StdioClientTransport({

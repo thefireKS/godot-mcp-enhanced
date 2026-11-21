@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CALLS_LOG, EDITOR_PORT, LAB, REPO, godotPath, restoreLab, startEditor, stopEditor, clearProbe } from './harness.js';
+import { CALLS_LOG, clearUserState, EDITOR_PORT, LAB, REPO, godotPath, restoreLab, startEditor, stopEditor, clearProbe } from './harness.js';
 import { PROFILE_TOOLS } from '../../src/core/profile-tools.js';
 import { PROPOSED_CUTS, UNTESTED } from './untested.js';
 
@@ -58,6 +58,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   return async () => {
     await stopEditor();
     clearProbe();
+    clearUserState();
     if (!process.env.STALOPXA_SKIP_COVERAGE) checkCoverage();
   };
 }
