@@ -1813,14 +1813,22 @@ func _cmd_wait_for_property(params: Dictionary) -> Variant:
 
 func _cmd_take_screenshot(params: Dictionary) -> Variant:
 	var path: String = str(params.get("path", "user://mcp_screenshot.png"))
-	# Normalize and check traversal
+	# Normalize and check traversal: user://, res:// or an absolute path inside the project
 	var clean_path: String = path.replace("\\", "/").uri_decode()
-	if not clean_path.begins_with("user://"):
-		return {"error": {"code": -1, "message": "Screenshot path must start with user://"}}
+	if clean_path.is_absolute_path() and not clean_path.begins_with("user://") and not clean_path.begins_with("res://"):
+		clean_path = ProjectSettings.localize_path(clean_path)
+	var scheme_len := 0
+	if clean_path.begins_with("user://") or clean_path.begins_with("res://"):
+		scheme_len = clean_path.find("://") + 3
+	else:
+		return {"error": {"code": -1, "message": "Screenshot path must be user://, res:// or a file inside the project"}}
+	if not clean_path.to_lower().ends_with(".png"):
+		return {"error": {"code": -1, "message": "Screenshot path must end with .png"}}
 	# Check each segment for traversal
-	for segment in clean_path.substr(8).split("/"):
+	for segment in clean_path.substr(scheme_len).split("/"):
 		if segment == ".." or segment == ".":
 			return {"error": {"code": -1, "message": "Screenshot path contains directory traversal"}}
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(clean_path.get_base_dir()))
 	var viewport := get_viewport()
 	if viewport == null:
 		return {"error": {"code": -3, "message": "No active viewport available for screenshot"}}

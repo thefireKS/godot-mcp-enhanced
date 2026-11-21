@@ -523,7 +523,8 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
         // H1 (2026-08-20): send_input_sequence 延迟响应,超时经 computePlaytestTimeoutMs
         // 统一放宽(wall+10s,审查 N-4 收敛——与 step_until 同一纯函数,不再内联公式)
         const timeout = computePlaytestTimeoutMs(method, params.wall_budget_ms, rawTimeout);
-        const pathErr = validateBridgePath(params);
+        // take_screenshot's path is the PNG file to write, not a node path
+        const pathErr = method === 'take_screenshot' ? null : validateBridgePath(params);
         if (pathErr) return opsErrorResult('INVALID_PATH', pathErr);  // T-1: path /root/ 前置校验
         const response = await sendToBridge(method, params, timeout);
         if (response.error) {
