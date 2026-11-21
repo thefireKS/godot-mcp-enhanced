@@ -1,4 +1,5 @@
 import type { Tool, Server } from "@modelcontextprotocol/server";
+import { PROFILE_TOOLS } from './profile-tools.js';
 
 // src/core/tool-registry.ts
 import type { ToolResult, ToolContext } from '../types.js';
@@ -227,6 +228,8 @@ export function expandGroups(groups: string[]): Set<string> {
 
 /** Resolve a profile name (or comma-separated group list) to a Set of tool names. */
 export function resolveProfile(profile: string): Set<string> {
+  const perTool = PROFILE_TOOLS[profile];
+  if (perTool) return new Set(Object.keys(perTool));
   // Check if it's a known profile name
   const profileGroups = PROFILES[profile];
   if (profileGroups) {

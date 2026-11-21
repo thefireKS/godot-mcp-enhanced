@@ -22,6 +22,6 @@ it to `STALOPXA_EDITOR_PORT`, default 9092). Each run then:
   port line — a tool that writes anything else fails the test.
 
 Env: `STALOPXA_LAB` (lab path), `GODOT_PATH` (default: `godot` on PATH),
-`STALOPXA_PROFILE` (server `GODOT_MCP_PROFILE`, default `full`).
+`STALOPXA_PROFILE` (server `GODOT_MCP_PROFILE`, default `stalopxa`).
 
 Remove the lab: `git -C ~/godot/StalopxasineRemaster worktree remove --force ~/godot/StalopxasineRemaster-mcp-lab`.

@@ -219,7 +219,7 @@ export class Mcp {
       GODOT_MCP_MODE: 'editor',
       GODOT_EDITOR_PORT: String(EDITOR_PORT),
       ALLOWED_PROJECT_PATHS: LAB,
-      GODOT_MCP_PROFILE: process.env.STALOPXA_PROFILE ?? 'full',
+      GODOT_MCP_PROFILE: process.env.STALOPXA_PROFILE ?? 'stalopxa',
       GODOT_MCP_PRIVILEGED_GROUPS: 'code-execution',
       GODOT_MCP_ALLOW_UNSAFE: 'true',
       GODOT_MCP_ALLOW_UNSAFE_CONFIRM: 'true',

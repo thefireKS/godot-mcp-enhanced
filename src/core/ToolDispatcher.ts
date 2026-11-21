@@ -35,6 +35,7 @@ import {
   tryLegacyMapping,
 } from './tool-registry.js';
 import { validateArgs } from './args-validator.js';
+import { PROFILE_TOOLS, profileActions } from './profile-tools.js';
 import { isPathInAllowedRoots, parseGodotConfig } from '../helpers.js';
 import { opsErrorResult, COMMON_ERROR_CODES } from './shared/errors.js';
 import { classifyError, newTraceId, InternalError } from './tool-errors.js';
@@ -47,12 +48,47 @@ import { resolveProjectPath } from './path-utils.js';
 import { record as recordTelemetry, hashProject, isTelemetryEnabled } from '../telemetry/index.js';
 import type { AgentContextManager } from './agent-context.js';
 
-/** Plugin answer: the write's scene_path is not the scene open in the editor (command_helpers.gd). */
-const SCENE_NOT_EDITED = -32011;
 import { createProgressEmitter, type ProgressEmitter, type ProgressToken } from './progress.js';
 
+/** Plugin answer: the write's scene_path is not the scene open in the editor (command_helpers.gd). */
+const SCENE_NOT_EDITED = -32011;
+
+/**
+ * A tool's schema reduced to the given actions: the action enum, and every property whose
+ * description is scoped only to dropped actions ("ui_create_control/ui_set_layout: …").
+ */
+export function trimToolToActions(tool: Tool, allowed: ReadonlySet<string> | null): Tool {
+  if (!allowed) return tool;
+  const props = (tool.inputSchema as { properties?: Record<string, { enum?: string[]; description?: string }> }).properties;
+  const all = props?.action?.enum;
+  if (!props || !Array.isArray(all)) return tool;
+  const known = new Set(all);
+  const dropped = all.filter(a => !allowed.has(a));
+  if (dropped.length === 0) return tool;
+  const outProps: Record<string, unknown> = {};
+  for (const [key, prop] of Object.entries(props)) {
+    if (key === 'action') {
+      outProps.action = { ...prop, enum: all.filter(a => allowed.has(a)) };
+      continue;
+    }
+    const scope = /^([A-Za-z0-9_]+(?:\s*[/,]\s*[A-Za-z0-9_]+)*)\s*:/.exec(prop?.description ?? '')?.[1];
+    const scoped = scope ? scope.split(/\s*[/,]\s*/) : [];
+    if (scoped.length > 0 && scoped.every(a => known.has(a)) && !scoped.some(a => allowed.has(a))) continue;
+    outProps[key] = prop;
+  }
+  const required = (tool.inputSchema as { required?: string[] }).required;
+  return {
+    ...tool,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: outProps,
+      ...(required ? { required: required.filter(r => r in outProps) } : {}),
+    } as Tool['inputSchema'],
+  };
+}
+
 /** Known profile names for IDE autocomplete. Unknown strings fall through to resolveProfile(). */
-type KnownProfile = 'full' | 'basic' | 'lite' | 'minimal' | 'bridge_dev' | '3d_dev';
+type KnownProfile = 'full' | 'basic' | 'lite' | 'minimal' | 'bridge_dev' | '3d_dev' | 'stalopxa';
 
 const DEBUG = process.env.DEBUG === 'true';
 function log(...args: unknown[]): void {
@@ -176,6 +212,8 @@ export class ToolDispatcher {
       const profileTools = resolveProfile(this.options.mode);
       if (profileTools.size > 0) {
         allTools = allTools.filter(t => profileTools.has(t.name));
+        const profile = String(this.options.mode);
+        if (PROFILE_TOOLS[profile]) allTools = allTools.map(t => trimToolToActions(t, profileActions(profile, t.name)));
         log('PROFILE mode (%s): %d tools available', this.options.mode, allTools.length);
       } else {
         // R2 slim-profile-silent-full-fallback: 未知/拼写错 profile 解析空集时 fail-closed 回退 minimal(非 full),
@@ -217,6 +255,10 @@ export class ToolDispatcher {
       log('normalizeArgs error:', name, msg);
       return opsErrorResult('TOOL_ERROR', `Argument normalization failed: ${msg}`);
     }
+
+    // A per-tool profile (PROFILE_TOOLS) leaves tools and actions out entirely: refuse them.
+    const profileRefusal = this._profileRefusal(name, args);
+    if (profileRefusal) return profileRefusal;
 
     // 从 _meta 中提取 agent 身份标识
     // 注意：agentId / agent_id 是对未文档化客户端行为的假设——MCP 规范未定义
@@ -920,6 +962,22 @@ export class ToolDispatcher {
     }
     logger.toolEnd(callId, effectiveToolName, duration, 'handler_null');
     return opsErrorResult('HANDLER_NULL', `Tool "${effectiveToolName}" registered but handler returned null`);
+  }
+
+  /** Error result when the active per-tool profile leaves this tool or action out. */
+  private _profileRefusal(name: string, args: Record<string, unknown>): HandlerResult | null {
+    const profile = String(this.options.mode);
+    const spec = PROFILE_TOOLS[profile];
+    if (!spec) return null;
+    if (!(name in spec)) {
+      return opsErrorResult('PROFILE_EXCLUDED', `Tool "${name}" is not part of the "${profile}" profile (GODOT_MCP_PROFILE).`);
+    }
+    const allowed = profileActions(profile, name);
+    const action = args.action;
+    if (allowed && typeof action === 'string' && !allowed.has(action)) {
+      return opsErrorResult('PROFILE_EXCLUDED', `Action "${name}.${action}" is not part of the "${profile}" profile. Available: ${[...allowed].join(', ')}.`);
+    }
+    return null;
   }
 
   /** JSON-RPC error code of an editor error result (nested {error:{code}} or flat {code}). */
