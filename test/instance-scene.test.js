@@ -5,9 +5,11 @@ import { tmpdir } from 'os';
 import { mockSuccessResult } from './helpers/mock-results.js';
 
 // A3 测试需要捕获 executeGdscript 收到的 GDScript 片段, 断言含持久化回写(owner+pack+save)。
-vi.mock('../src/gdscript-executor.js', () => ({
-  executeGdscript: vi.fn(async () => mockSuccessResult({ duration_ms: 1 })),
-}));
+vi.mock('../src/gdscript-executor.js', () => {
+  const fn = vi.fn(async () => mockSuccessResult({ duration_ms: 1 }));
+  // instance tools run their generated script through the trusted executor
+  return { executeGdscript: fn, executeGdscriptTrusted: fn };
+});
 
 import * as scene from '../src/tools/scene.js';
 import { executeGdscript } from '../src/gdscript-executor.js';
