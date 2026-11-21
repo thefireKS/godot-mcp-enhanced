@@ -5,7 +5,7 @@ import type { Tool } from "@modelcontextprotocol/server";
 import type { ToolContext, ToolResult } from '../../types.js';
 import { textResult } from '../../types.js';
 import { requireProjectPath, resolveWithinRoot, normalizeUserProjectPath } from '../../helpers.js';
-import { executeGdscript } from '../../gdscript-executor.js';
+import { executeGdscriptTrusted } from '../../gdscript-executor.js';
 import { generateCommitScript, validateCommitOperations, TILESET_RESOURCE_OPS, type CommitOperation } from './scene-commit.js';
 import { acquireShortRunningSlot, releaseShortRunningSlot } from '../../core/process-state.js';
 import { opsErrorResult } from '../shared.js';
@@ -132,7 +132,9 @@ export async function handleCommitAction(
 
   try {
     const godot = await ctx.findGodot();
-    const result = await executeGdscript({
+    // server-generated script (op values escaped/validated above); its atomic save needs
+    // DirAccess.remove_absolute, which the user-code sandbox refuses, so run it trusted
+    const result = await executeGdscriptTrusted({
       godotPath: godot,
       projectPath: p,
       code: script,
@@ -151,11 +153,19 @@ export async function handleCommitAction(
     if (commitResult?.success === false) {
       return { content: [{ type: 'text', text: JSON.stringify(commitResult, null, 2) }], isError: true };
     }
-    return textResult(JSON.stringify(commitResult || {
-      success: result.run_success,
-      raw_output: result.raw_output,
-      errors: result.errors,
-    }, null, 2));
+    if (!commitResult) {
+      // the script never reported: executor refusal, compile error or crash — say why
+      return {
+        content: [{ type: 'text', text: JSON.stringify({
+          success: false,
+          error: result.compile_error || result.run_error || 'commit script ended without a result',
+          errors: result.errors,
+          raw_output: result.raw_output,
+        }, null, 2) }],
+        isError: true,
+      };
+    }
+    return textResult(JSON.stringify(commitResult, null, 2));
   } finally {
     releaseShortRunningSlot();
   }

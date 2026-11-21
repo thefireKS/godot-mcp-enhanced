@@ -378,6 +378,7 @@ const ALLOWED_COMMIT_NODE_TYPES = new Set([
   // Node2D 系
   'Node2D', 'Sprite2D', 'AnimatedSprite2D',
   'CollisionShape2D', 'Area2D', 'RigidBody2D', 'CharacterBody2D',
+  'TileMapLayer', 'Marker2D', 'StaticBody2D', 'AnimatableBody2D', 'CollisionPolygon2D', 'Polygon2D', 'Line2D', 'Camera2D', 'Path2D', 'PathFollow2D', 'RayCast2D',
   // 播放器/动画/定时
   'AudioStreamPlayer', 'AudioStreamPlayer2D', 'AudioStreamPlayer3D',
   'AnimationPlayer', 'AnimationTree', 'Timer',
