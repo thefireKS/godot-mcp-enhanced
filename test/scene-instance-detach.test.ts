@@ -53,23 +53,23 @@ afterEach(() => {
 });
 
 describe('handleDetachInstance 分支覆盖', () => {
-  it('缺 project_path → MISSING_PARAM', () => {
-    const r = handleDetachInstance({ scene_path: 'res://scenes/main.tscn', node_path: 'Player' });
+  it('缺 project_path → MISSING_PARAM', async () => {
+    const r = await handleDetachInstance({ scene_path: 'res://scenes/main.tscn', node_path: 'Player' });
     expect(r.content[0].text).toContain('project_path');
   });
 
-  it('缺 scene_path → MISSING_PARAM', () => {
-    const r = handleDetachInstance({ project_path: projectDir, node_path: 'Player' });
+  it('缺 scene_path → MISSING_PARAM', async () => {
+    const r = await handleDetachInstance({ project_path: projectDir, node_path: 'Player' });
     expect(r.content[0].text).toContain('scene_path');
   });
 
-  it('缺 node_path → MISSING_PARAM', () => {
-    const r = handleDetachInstance({ project_path: projectDir, scene_path: 'res://scenes/main.tscn' });
+  it('缺 node_path → MISSING_PARAM', async () => {
+    const r = await handleDetachInstance({ project_path: projectDir, scene_path: 'res://scenes/main.tscn' });
     expect(r.content[0].text).toContain('node_path');
   });
 
-  it('场景文件不存在 → Error: Scene file not found', () => {
-    const r = handleDetachInstance({
+  it('场景文件不存在 → Error: Scene file not found', async () => {
+    const r = await handleDetachInstance({
       project_path: projectDir,
       scene_path: 'res://scenes/nonexistent.tscn',
       node_path: 'Player',
@@ -77,9 +77,9 @@ describe('handleDetachInstance 分支覆盖', () => {
     expect(r.content[0].text).toContain('not found');
   });
 
-  it('节点非实例 → NOT_AN_INSTANCE', () => {
+  it('节点非实例 → NOT_AN_INSTANCE', async () => {
     writeFileSync(join(projectDir, 'scenes', 'main.tscn'), NO_INSTANCE_TSCN, 'utf-8');
-    const r = handleDetachInstance({
+    const r = await handleDetachInstance({
       project_path: projectDir,
       scene_path: 'res://scenes/main.tscn',
       node_path: 'Main',  // Main 是普通 Node 非 instance
@@ -87,10 +87,10 @@ describe('handleDetachInstance 分支覆盖', () => {
     expect(r.content[0].text).toContain('NOT_AN_INSTANCE');
   });
 
-  it('源场景不存在 → Error: Source scene not found', () => {
+  it('源场景不存在 → Error: Source scene not found', async () => {
     writeFileSync(join(projectDir, 'scenes', 'main.tscn'), TARGET_TSCN, 'utf-8');
     // 故意不写 player.tscn
-    const r = handleDetachInstance({
+    const r = await handleDetachInstance({
       project_path: projectDir,
       scene_path: 'res://scenes/main.tscn',
       node_path: 'Player',
@@ -98,10 +98,10 @@ describe('handleDetachInstance 分支覆盖', () => {
     expect(r.content[0].text).toContain('Source scene not found');
   });
 
-  it('happy path → Detached instance（property override 保留）', () => {
+  it('happy path → Detached instance（property override 保留）', async () => {
     writeFileSync(join(projectDir, 'scenes', 'main.tscn'), TARGET_TSCN, 'utf-8');
     writeFileSync(join(projectDir, 'scenes', 'player.tscn'), SOURCE_TSCN, 'utf-8');
-    const r = handleDetachInstance({
+    const r = await handleDetachInstance({
       project_path: projectDir,
       scene_path: 'res://scenes/main.tscn',
       node_path: 'Player',

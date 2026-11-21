@@ -217,7 +217,7 @@ ${persistSceneBlock(scenePath)}
   });
 }
 
-export function handleDetachInstance(args: Record<string, unknown>): ToolResult {
+export async function handleDetachInstance(args: Record<string, unknown>, ctx?: ToolContext): Promise<ToolResult> {
   if (!args.project_path) return opsErrorResult('MISSING_PARAM', 'project_path is required');
   if (!args.scene_path) return opsErrorResult('MISSING_PARAM', 'scene_path is required');
   if (!args.node_path) return opsErrorResult('MISSING_PARAM', 'node_path is required');
@@ -227,6 +227,11 @@ export function handleDetachInstance(args: Record<string, unknown>): ToolResult 
 
   if (!existsSync(sceneAbsPath)) {
     return textResult(`Error: Scene file not found: ${sceneAbsPath}`);
+  }
+  // a scene open in the editor is edited there; writing its file here would be overwritten
+  if (ctx?.checkEditorSceneSave) {
+    const sceneGuard = await ctx.checkEditorSceneSave(sceneAbsPath);
+    if (sceneGuard.blocked) return opsErrorResult('EDITOR_SCENE_OPEN', sceneGuard.message ?? `Scene open in editor: ${sceneAbsPath}`);
   }
 
   let nodeName: string;

@@ -447,7 +447,7 @@ export async function handleTool(
 
     case 'instance_scene': return handleInstanceScene(args, ctx);
     case 'set_instance_property': return handleSetInstanceProperty(args, ctx);
-    case 'detach_instance': return handleDetachInstance(args);
+    case 'detach_instance': return handleDetachInstance(args, ctx);
 
     case 'open_scene': {
       // editor-only：editor 模式由 editor-method-map 提前拦截走 command_handler.handle_open_scene，
@@ -466,9 +466,14 @@ export async function handleTool(
     case 'merge_scene': {
       const p = requireProjectPath(args); const sceneA = args.scene_path as string; const sceneB = args.new_path as string;
       if (!sceneA || !sceneB) return opsErrorResult('INVALID_PARAMS', 'Both scene_path (ours) and new_path (theirs) are required', { suggestion: 'Provide two scene file paths: scene_path=ours.tscn new_path=theirs.tscn' });
-      const fullPathA = resolveWithinRoot(p, sceneA); const fullPathB = resolveWithinRoot(p, sceneB);
+      const fullPathA = resolveWithinRoot(p, normalizeUserProjectPath(sceneA)); const fullPathB = resolveWithinRoot(p, normalizeUserProjectPath(sceneB));
       if (!existsSync(fullPathA)) return opsErrorResult('FILE_NOT_FOUND', `Scene A not found: ${sceneA}`);
       if (!existsSync(fullPathB)) return opsErrorResult('FILE_NOT_FOUND', `Scene B not found: ${sceneB}`);
+      // ours is written: a scene open in the editor is edited there, not on disk
+      if (ctx.checkEditorSceneSave) {
+        const sceneGuard = await ctx.checkEditorSceneSave(fullPathA);
+        if (sceneGuard.blocked) return opsErrorResult('EDITOR_SCENE_OPEN', sceneGuard.message ?? `Scene open in editor: ${sceneA}`);
+      }
       const MAX = 10 * 1024 * 1024; const statA = statSync(fullPathA); const statB = statSync(fullPathB);
       if (statA.size > MAX || statB.size > MAX) return opsErrorResult('FILE_TOO_LARGE', `Scene file exceeds 10MB merge limit (A: ${statA.size}B, B: ${statB.size}B)`);
       const ours = readFileSync(fullPathA, 'utf-8'); const theirs = readFileSync(fullPathB, 'utf-8');
