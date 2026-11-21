@@ -249,7 +249,7 @@ describe('runtime handleTool — run_project', () => {
     expect(result.content[0].text).toContain('Running project');
     expect(spawn).toHaveBeenCalledTimes(1);
     const spawnArgs = spawn.mock.calls[0];
-    expect(spawnArgs[1]).toContain('--debug');
+    expect(spawnArgs[1]).not.toContain('--debug'); // its console debugger freezes the game on a script error
     expect(ctx.setRunningProcess).toHaveBeenCalledTimes(1);
   });
 

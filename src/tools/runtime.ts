@@ -168,7 +168,9 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
       // 否则 :140 acquireProcessSlot 获取的 busy 槽永久泄漏,后续 run_project 永远 busy。
       let proc: ChildProcess;
       try {
-        proc = spawn(godot, ['--path', p, '--debug'], {
+        // no --debug: its console debugger stops the game on the first script error and waits for
+        // commands on stdin, so the game (and the bridge) freezes; errors still print and reach get_errors
+        proc = spawn(godot, ['--path', p], {
           stdio: ['pipe', 'pipe', 'pipe'],
           env: buildSafeEnv(),
         });
