@@ -2325,7 +2325,7 @@ func _cmd_find_ui_elements(params: Dictionary) -> Variant:
 			if not node is Control:
 				return false
 			var ctrl: Control = node as Control
-			if visible_only and not ctrl.visible:
+			if visible_only and not ctrl.is_visible_in_tree():  # hidden parent panels hide their buttons too
 				return false
 			if pattern != "":
 				var text_to_match := ""
@@ -2373,7 +2373,7 @@ func _cmd_click_button(params: Dictionary) -> Variant:
 				if btn.disabled:
 					continue  # I-02: skip disabled buttons
 				var btn_text := str(btn.get("text")) if btn.get("text") != null else ""
-				if btn_text == text and btn.visible:
+				if btn_text == text and btn.is_visible_in_tree():
 					target = btn
 					break
 		if target == null:
