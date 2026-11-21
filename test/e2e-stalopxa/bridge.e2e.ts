@@ -57,7 +57,9 @@ describe('bridge session', () => {
   test('runtime_assert node_state', async () => {
     const r = await mcp.call('runtime_assert', { action: 'node_state', path: '/root/GameSelect/Footer', expect: { visible: true } });
     expect(isFailure(r), r.raw).toBe(false);
-    expect(r.raw).toMatch(/pass/i);
+    expect(r.raw).toMatch(/"passed"\s*:\s*true/);
+    const bad = await mcp.call('runtime_assert', { action: 'node_state', path: '/root/GameSelect/Footer', expect: { visible: false } });
+    expect(bad.raw).toMatch(/"passed"\s*:\s*false/);
   });
 
   test('10. take_screenshot writes to the path given', async () => {
@@ -82,6 +84,160 @@ describe('bridge session', () => {
     } finally {
       await mcp.call('game', { action: 'game_write', method: 'set_node_property', params: { path: '/root/GameSelect/Footer', property: 'visible', value: true } });
     }
+  });
+
+  test('get_debug_output has the running game output', async () => {
+    const r = await mcp.call('runtime', { action: 'get_debug_output' });
+    expect(isFailure(r), r.raw).toBe(false);
+    expect(r.raw).toMatch(/Godot Engine v4\.6|MCP|Bridge/);
+  });
+
+  test('find_nodes / get_node_properties / get_node_layout read the live tree', async () => {
+    const f = await bridge('find_nodes', { pattern: 'Quit' });
+    expect(isFailure(f), f.raw).toBe(false);
+    expect(f.raw).toContain('/root/GameSelect/Footer/Quit');
+    const p = await bridge('get_node_properties', { path: '/root/GameSelect/Footer/Quit', properties: ['text', 'visible'] });
+    expect(isFailure(p), p.raw).toBe(false);
+    expect(p.raw).toContain('MENU_QUIT'); // the .tscn value
+    const l = await bridge('get_node_layout', { path: '/root/GameSelect/Footer' });
+    expect(isFailure(l), l.raw).toBe(false);
+    expect(l.raw).toMatch(/offset_top"?:\s*-34/);
+  });
+
+  /** Whether the scene processes (false while the tree is paused). */
+  async function processing(): Promise<boolean> {
+    const r = await mcp.call('game', { action: 'game_write', method: 'call_method', params: { path: '/root/GameSelect', method: 'can_process', args: [] } });
+    expect(isFailure(r), r.raw).toBe(false);
+    const m = /"(?:result|return_value|value)"\s*:\s*(true|false)/.exec(r.raw);
+    expect(m, r.raw).not.toBeNull();
+    return m![1] === 'true';
+  }
+  const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+  const frameCount = (raw: string) => Number(/"frame_count"\s*:\s*(\d+)/.exec(raw)?.[1]);
+
+  test('call_method reads a node (get_child_count)', async () => {
+    const r = await mcp.call('game', { action: 'game_write', method: 'call_method', params: { path: '/root/GameSelect/Footer', method: 'get_child_count', args: [] } });
+    expect(isFailure(r), r.raw).toBe(false);
+    expect(r.raw).toMatch(/"(?:result|return_value|value)"\s*:\s*2\b/);
+    expect(await processing()).toBe(true);
+  });
+
+  test('wait_for_property waits for a value', async () => {
+    const r = await mcp.call('game', { action: 'game_wait', method: 'wait_for_property', params: { path: '/root/GameSelect/Footer', property: 'visible', value: true }, timeout: 5000 });
+    expect(isFailure(r), r.raw).toBe(false);
+  });
+
+  test('runtime_assert scene_structure', async () => {
+    const ok = await mcp.call('runtime_assert', { action: 'scene_structure', nodes: [{ path: '/root/GameSelect/Footer/Quit', type: 'Button' }, { path: '/root/GameSelect/NoSuchNode', absent: true }] });
+    expect(isFailure(ok), ok.raw).toBe(false);
+    expect(ok.raw).toMatch(/"passed"\s*:\s*true/);
+    const bad = await mcp.call('runtime_assert', { action: 'scene_structure', nodes: [{ path: '/root/GameSelect/NoSuchNode' }] });
+    expect(bad.raw).toMatch(/"passed"\s*:\s*false/);
+  });
+
+  test('runtime_assert screen_text sees the text the player sees', async () => {
+    // Quit's text is the key MENU_QUIT; the screen shows its translation (en or ru, by locale)
+    const en = await mcp.call('runtime_assert', { action: 'screen_text', text: 'Quit' });
+    const ru = await mcp.call('runtime_assert', { action: 'screen_text', text: 'Выход' });
+    const passed = [en, ru].filter((r) => /"passed"\s*:\s*true/.test(r.raw));
+    expect(passed.length, en.raw + '\n' + ru.raw).toBe(1);
+    const absent = await mcp.call('runtime_assert', { action: 'screen_text', text: 'no such text 12345', present: false });
+    expect(absent.raw).toMatch(/"passed"\s*:\s*true/);
+    const missing = await mcp.call('runtime_assert', { action: 'screen_text', text: 'no such text 12345' });
+    expect(missing.raw).toMatch(/"passed"\s*:\s*false/);
+  });
+
+  test('get_errors captures an engine error; clear_errors empties the buffer', async () => {
+    const c = await bridge('clear_errors');
+    expect(isFailure(c), c.raw).toBe(false);
+    await mcp.call('game', { action: 'game_write', method: 'call_method', params: { path: '/root/GameSelect/Footer', method: 'get_child', args: [99] } });
+    await sleep(300);
+    const e = await bridge('get_errors');
+    expect(isFailure(e), e.raw).toBe(false);
+    expect(e.raw, e.raw).toMatch(/out of bounds|index|get_child/i);
+    await bridge('clear_errors');
+    const after = await bridge('get_errors');
+    expect(after.raw).not.toMatch(/out of bounds/i);
+  });
+
+  async function playtest(method: string, params: Record<string, unknown> = {}) {
+    const r = await mcp.call('game', { action: 'game_playtest', method, params }, 120_000);
+    expect(isFailure(r), r.raw).toBe(false);
+    return r;
+  }
+
+  test('playtest freeze pauses the scene, unfreeze resumes it', async () => {
+    await playtest('playtest.freeze');
+    try {
+      expect(await processing()).toBe(false);
+      const step = await mcp.call('game', { action: 'game_playtest', method: 'playtest.step', params: { frames: 5 } });
+      expect(isFailure(step), 'step refuses while frozen').toBe(true);
+    } finally {
+      await playtest('playtest.unfreeze');
+    }
+    expect(await processing()).toBe(true);
+  });
+
+  test('playtest seed, fixed_delta, step: step advances at least the frames asked', async () => {
+    expect((await playtest('playtest.seed', { seed: 1234 })).raw).toMatch(/"seed"\s*:\s*1234/);
+    const fd = await playtest('playtest.fixed_delta', { hz: 60 });
+    expect(fd.raw).toMatch(/"hz"\s*:\s*60/);
+    const a = frameCount((await playtest('playtest.step', { frames: 1 })).raw);
+    const b = frameCount((await playtest('playtest.step', { frames: 10 })).raw);
+    expect(b - a, `${a} -> ${b}`).toBeGreaterThanOrEqual(10);
+    expect(b - a).toBeLessThan(40);
+  });
+
+  test('playtest step_until: a true condition returns at once, a false one runs out of frames', async () => {
+    const met = await playtest('playtest.step_until', {
+      conditions: [{ path: '/root/GameSelect/Footer', property: 'visible', op: '==', value: true }], max_frames: 120,
+    });
+    expect(met.json?.predicate_met, met.raw).toBe(true);
+    expect(met.json?.frames_elapsed).toBeLessThanOrEqual(2);
+    const never = await mcp.call('game', { action: 'game_playtest', method: 'playtest.step_until', params: {
+      conditions: [{ path: '/root/GameSelect/Footer', property: 'visible', op: '==', value: false }], max_frames: 20,
+    } }, 120_000);
+    expect(never.json?.predicate_met, never.raw).toBe(false);
+    expect(never.json?.frames_elapsed, never.raw).toBe(20);
+  });
+
+  test('playtest snapshot/restore puts properties back', async () => {
+    await playtest('playtest.snapshot');
+    const h = await mcp.call('game', { action: 'game_write', method: 'set_node_property', params: { path: '/root/GameSelect/Footer', property: 'modulate', value: [1, 0, 0, 1] } });
+    expect(isFailure(h), h.raw).toBe(false);
+    const red = await bridge('get_node_properties', { path: '/root/GameSelect/Footer', properties: ['modulate'] });
+    expect(Object.keys(red.json?.properties ?? red.json?.result?.properties ?? JSON.parse(red.raw).properties)).toEqual(['modulate']);
+    expect(red.json?.properties?.modulate, red.raw).toBe('(1.0, 0.0, 0.0, 1.0)');
+    await playtest('playtest.restore');
+    const back = await bridge('get_node_properties', { path: '/root/GameSelect/Footer', properties: ['modulate'] });
+    expect(back.json?.properties?.modulate, back.raw).toBe('(1.0, 1.0, 1.0, 1.0)');
+  });
+
+  test('monitor samples a property over frames', async () => {
+    const st = await mcp.call('game', { action: 'monitor_start', node_path: '/root/GameSelect/Footer', properties: ['visible', 'modulate'], interval_frames: 2 });
+    expect(isFailure(st), st.raw).toBe(false);
+    await sleep(500);
+    const poll = await mcp.call('game', { action: 'monitor_poll' });
+    expect(isFailure(poll), poll.raw).toBe(false);
+    const stop = await mcp.call('game', { action: 'monitor_stop' });
+    expect(isFailure(stop), stop.raw).toBe(false);
+    const n = Number(/"sample_count"\s*:\s*(\d+)/.exec(stop.raw)?.[1] ?? 0);
+    expect(n, stop.raw.slice(0, 600)).toBeGreaterThan(3);
+    expect(stop.raw).toMatch(/"visible"\s*:\s*true/);
+  });
+
+  test('watch + click_button: pressing Settings emits pressed once and opens the settings scene', async () => {
+    const w = await mcp.call('game', { action: 'watch_start', node_path: '/root/GameSelect/Footer/Settings', signal_name: 'pressed' });
+    expect(isFailure(w), w.raw).toBe(false);
+    const c = await mcp.call('game', { action: 'click_button', path: '/root/GameSelect/Footer/Settings' });
+    expect(isFailure(c), c.raw).toBe(false);
+    await sleep(300);
+    const poll = await mcp.call('game', { action: 'watch_poll' });
+    expect(isFailure(poll), poll.raw).toBe(false);
+    const stop = await mcp.call('game', { action: 'watch_stop' });
+    expect(stop.raw, stop.raw).toMatch(/"event_count"\s*:\s*1\b/);
+    const wn = await mcp.call('game', { action: 'game_wait', method: 'wait_for_node', params: { path: '/root/Settings' }, timeout: 10000 });
+    expect(isFailure(wn), wn.raw).toBe(false);
   });
 
   test('stop_project', async () => {

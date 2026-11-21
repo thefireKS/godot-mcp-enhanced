@@ -60,3 +60,4 @@ test/fixtures/real-project/GeneratedAssets/
 .tmp-qa-debug/
 .tmp-qa-e2e-reports/
 test/e2e-stalopxa/.editor.log
+test/e2e-stalopxa/.calls.log

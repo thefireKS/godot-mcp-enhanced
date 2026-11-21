@@ -35,7 +35,7 @@ import {
   tryLegacyMapping,
 } from './tool-registry.js';
 import { validateArgs } from './args-validator.js';
-import { PROFILE_TOOLS, profileActions } from './profile-tools.js';
+import { PROFILE_TOOLS, profileActions, profileMethods, profileMethodSummary } from './profile-tools.js';
 import { isPathInAllowedRoots, parseGodotConfig } from '../helpers.js';
 import { opsErrorResult, COMMON_ERROR_CODES } from './shared/errors.js';
 import { classifyError, newTraceId, InternalError } from './tool-errors.js';
@@ -63,18 +63,27 @@ const SERVER_LOCAL_TOOLS = new Set(['manage_tools', 'godot_get_context']);
  * A tool's schema reduced to the given actions: the action enum, and every property whose
  * description is scoped only to dropped actions ("ui_create_control/ui_set_layout: …").
  */
-export function trimToolToActions(tool: Tool, allowed: ReadonlySet<string> | null): Tool {
+export function trimToolToActions(
+  tool: Tool,
+  allowed: ReadonlySet<string> | null,
+  methods: { methods: string[]; text: string } | null = null,
+): Tool {
   if (!allowed) return tool;
   const props = (tool.inputSchema as { properties?: Record<string, { enum?: string[]; description?: string }> }).properties;
   const all = props?.action?.enum;
   if (!props || !Array.isArray(all)) return tool;
   const known = new Set(all);
   const dropped = all.filter(a => !allowed.has(a));
-  if (dropped.length === 0) return tool;
+  if (dropped.length === 0 && !methods) return tool;
   const outProps: Record<string, unknown> = {};
   for (const [key, prop] of Object.entries(props)) {
     if (key === 'action') {
       outProps.action = { ...prop, enum: all.filter(a => allowed.has(a)) };
+      continue;
+    }
+    if (key === 'method' && methods) {
+      // the long per-method text gives way to the methods the profile keeps
+      outProps.method = { type: 'string', enum: methods.methods, description: `Method of the action — ${methods.text}` };
       continue;
     }
     const scope = /^([A-Za-z0-9_]+(?:\s*[/,]\s*[A-Za-z0-9_]+)*)\s*:/.exec(prop?.description ?? '')?.[1];
@@ -219,7 +228,9 @@ export class ToolDispatcher {
       if (profileTools.size > 0) {
         allTools = allTools.filter(t => profileTools.has(t.name));
         const profile = String(this.options.mode);
-        if (PROFILE_TOOLS[profile]) allTools = allTools.map(t => trimToolToActions(t, profileActions(profile, t.name)));
+        if (PROFILE_TOOLS[profile]) {
+          allTools = allTools.map(t => trimToolToActions(t, profileActions(profile, t.name), profileMethodSummary(profile, t.name)));
+        }
         log('PROFILE mode (%s): %d tools available', this.options.mode, allTools.length);
       } else {
         // R2 slim-profile-silent-full-fallback: 未知/拼写错 profile 解析空集时 fail-closed 回退 minimal(非 full),
@@ -982,6 +993,10 @@ export class ToolDispatcher {
     const action = args.action;
     if (allowed && typeof action === 'string' && !allowed.has(action)) {
       return opsErrorResult('PROFILE_EXCLUDED', `Action "${name}.${action}" is not part of the "${profile}" profile. Available: ${[...allowed].join(', ')}.`);
+    }
+    const methods = typeof action === 'string' ? profileMethods(profile, name, action) : null;
+    if (methods && !methods.has(String(args.method))) {
+      return opsErrorResult('PROFILE_EXCLUDED', `Method "${name}.${String(action)} ${String(args.method)}" is not part of the "${profile}" profile. Available: ${[...methods].join(', ')}.`);
     }
     return null;
   }

@@ -10,7 +10,7 @@
  * the game with this repo's addon synced in and `godot_mcp/editor_port=9092`.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -22,6 +22,8 @@ export const LAB = process.env.STALOPXA_LAB ?? join(homedir(), 'godot', 'Stalopx
 export const EDITOR_PORT = Number(process.env.STALOPXA_EDITOR_PORT ?? 9092);
 export const PROBE_DIR = join(LAB, '_mcp_probe');
 export const PROBE_RES = 'res://_mcp_probe';
+/** Every (tool, action, method) a test called; global-setup checks it covers the profile. */
+export const CALLS_LOG = join(REPO, 'test', 'e2e-stalopxa', '.calls.log');
 
 export function godotPath(): string {
   if (process.env.GODOT_PATH) return process.env.GODOT_PATH;
@@ -169,15 +171,15 @@ function portOpen(port: number): Promise<boolean> {
 export async function startEditor(timeoutMs = 60_000): Promise<void> {
   if (await portOpen(EDITOR_PORT)) throw new Error(`port ${EDITOR_PORT} already in use — another lab editor running?`);
   const mode = process.env.STALOPXA_EDITOR_WINDOWED === '1' ? [] : ['--headless'];
-  // perl alarm = hard cap on the editor's lifetime (whole run), so it never outlives us.
+  // Output goes to a file, not a pipe, and the process is detached: an editor a test restarts
+  // must outlive that test's worker. perl alarm = hard cap on its lifetime; teardown kills it by port.
+  const log = openSync(join(REPO, 'test', 'e2e-stalopxa', '.editor.log'), 'a');
   editorProc = spawn('perl', ['-e', 'alarm 3600; exec @ARGV', godotPath(), ...mode, '--editor', '--path', LAB], {
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', log, log],
+    detached: true,
   });
-  const logFile = join(REPO, 'test', 'e2e-stalopxa', '.editor.log');
-  const chunks: string[] = [];
-  editorProc.stdout?.on('data', (d) => chunks.push(String(d)));
-  editorProc.stderr?.on('data', (d) => chunks.push(String(d)));
-  editorProc.on('exit', () => { try { writeFileSync(logFile, chunks.join('')); } catch { /* ignore */ } });
+  editorProc.unref();
+  closeSync(log);
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (await portOpen(EDITOR_PORT) && existsSync(join(LAB, '.godot', 'mcp_editor.key'))) {
@@ -189,7 +191,26 @@ export async function startEditor(timeoutMs = 60_000): Promise<void> {
   throw new Error(`editor did not listen on ${EDITOR_PORT} within ${timeoutMs} ms`);
 }
 
+/** Kill whatever listens on the lab editor port (an editor a test restarted). */
+export function killEditorOnPort(): void {
+  const r = spawnSync('lsof', ['-nP', `-iTCP:${EDITOR_PORT}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' });
+  for (const pid of r.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    try { process.kill(Number(pid), 'SIGTERM'); } catch { /* gone */ }
+  }
+}
+
+export async function waitPortClosed(timeoutMs = 15_000): Promise<void> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    if (!(await portOpen(EDITOR_PORT))) return;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`port ${EDITOR_PORT} still open`);
+}
+
 export async function stopEditor(): Promise<void> {
+  killEditorOnPort();
+  await waitPortClosed().catch(() => undefined);
   if (!editorProc) return;
   const p = editorProc;
   editorProc = null;
@@ -279,6 +300,7 @@ export class Mcp {
   }
 
   async raw(tool: string, args: Record<string, unknown>, timeoutMs = 180_000): Promise<CallResult> {
+    appendFileSync(CALLS_LOG, [tool, args.action ?? '', args.method ?? ''].join('\t') + '\n');
     const r: any = await this.client.callTool({ name: tool, arguments: args }, { timeout: timeoutMs });
     const texts: string[] = (r.content ?? []).filter((c: any) => c.type === 'text').map((c: any) => c.text);
     const text = texts.filter((t) => !t.startsWith('_duration_ms:')).join('\n');

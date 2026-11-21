@@ -3,11 +3,9 @@
  */
 import { Mcp, isFailure } from './harness.js';
 
-const EXPECTED_TOOLS = [
-  'analysis', 'audit', 'confirm_and_execute', 'debug', 'engine', 'game', 'godot_get_context', 'manage_tools',
-  'project', 'qa', 'runtime', 'runtime_assert', 'scene', 'screenshot', 'script', 'self_update', 'tilemap',
-  'translation', 'ui', 'uid', 'validation',
-];
+import { PROFILE_TOOLS } from '../../src/core/profile-tools.js';
+
+const EXPECTED_TOOLS = Object.keys(PROFILE_TOOLS.stalopxa).sort();
 
 const lab = new Mcp();
 const full = new Mcp();
@@ -37,21 +35,33 @@ describe('stalopxa profile', () => {
     expect(actions(tools, 'scene')).not.toContain('create_3d_node');
     expect(actions(tools, 'scene')).toContain('commit');
     expect(actions(tools, 'script').sort()).toEqual(['edit_script', 'execute_gdscript', 'read_script', 'write_script']);
-    expect(actions(tools, 'project').sort()).toEqual(['list_files', 'list_projects']);
-    expect(actions(tools, 'validation')).not.toContain('import_resources');
+    expect(actions(tools, 'project')).toEqual(['list_files']);
+    expect(actions(tools, 'validation').sort()).toEqual(['run_and_verify', 'validate_project', 'validate_scripts']);
+    expect(actions(tools, 'tilemap')).toEqual(['tilemap_read']);
+    expect(actions(tools, 'debug').sort()).toEqual(['clear_breakpoint', 'list_breakpoints', 'set_breakpoint']);
+    const gameMethods: string[] = tools.find((t: any) => t.name === 'game')?.inputSchema?.properties?.method?.enum ?? [];
+    expect(gameMethods).toContain('playtest.step_until');
+    expect(gameMethods).not.toContain('send_key');
+    expect(gameMethods).not.toContain('get_performance');
     expect(actions(tools, 'ui')).toEqual(['ui_get_layout']);
     expect(actions(tools, 'uid')).not.toContain('uid_set');
     expect(actions(tools, 'translation')).toEqual(['translation_read']);
     const size = (t: any[]) => JSON.stringify(t).length;
     const fullTools = await full.listTools();
     console.info(`[profile] schemas: full ${fullTools.length} tools ${size(fullTools)} B → stalopxa ${tools.length} tools ${size(tools)} B`);
-    expect(size(tools)).toBeLessThan(size(fullTools) * 0.6);
+    expect(size(tools)).toBeLessThan(size(fullTools) * 0.5);
   });
 
   test('a cut tool is refused', async () => {
     const r = await lab.call('docs', { action: 'search', query: 'Node' });
     expect(isFailure(r), r.raw).toBe(true);
     expect(r.raw).toMatch(/PROFILE_EXCLUDED|not part of|Unknown tool/);
+  });
+
+  test('a cut method is refused', async () => {
+    const r = await lab.call('game', { action: 'game_query', method: 'get_performance', params: {} });
+    expect(isFailure(r), r.raw).toBe(true);
+    expect(r.raw).toMatch(/PROFILE_EXCLUDED/);
   });
 
   test('a cut action is refused', async () => {

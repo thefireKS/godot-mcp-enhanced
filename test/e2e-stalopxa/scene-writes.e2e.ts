@@ -238,3 +238,37 @@ describe('6. save_scene writes only its own scene', () => {
     expect(readLab(DATA)).toBe(FILES['Data.tres']);
   });
 });
+
+describe('scene: create_scene, load_sprite, set_instance_property', () => {
+  const CREATED = 'res://_mcp_probe/Created.tscn';
+  const TEXTURE = 'res://assets/sprites/map/finish_gate.png';
+
+  test('create_scene writes a loadable scene with the given root', async () => {
+    const r = await mcp.call('scene', { action: 'create_scene', scene_path: CREATED, root_node_type: 'Node2D' });
+    expect(isFailure(r), r.raw).toBe(false);
+    const root = parseTscnNodes(readLab(CREATED))[0];
+    expect(root?.type, readLab(CREATED)).toBe('Node2D');
+    expect(root?.parent).toBeUndefined();
+  });
+
+  test('load_sprite sets the texture of a Sprite2D in the file', async () => {
+    const c = await mcp.call('scene', { action: 'create_scene', scene_path: CREATED, root_node_type: 'Node2D' });
+    expect(isFailure(c), c.raw).toBe(false);
+    const a = await mcp.call('scene', { action: 'add_node', scene_path: CREATED, node_type: 'Sprite2D', node_name: 'Pic' });
+    expect(isFailure(a), a.raw).toBe(false);
+    const r = await mcp.call('scene', { action: 'load_sprite', scene_path: CREATED, node_path: 'Pic', texture_path: TEXTURE });
+    expect(isFailure(r), r.raw).toBe(false);
+    const text = readLab(CREATED);
+    const ext = /\[ext_resource type="Texture2D"[^\]]*path="res:\/\/assets\/sprites\/map\/finish_gate\.png" id="([^"]+)"\]/.exec(text);
+    expect(ext, text).not.toBeNull();
+    expect(findNode(parseTscnNodes(text), 'Pic')?.props.texture).toBe(`ExtResource("${ext![1]}")`);
+  });
+
+  test('set_instance_property overrides one value of an instance', async () => {
+    const r = await mcp.call('scene', { action: 'set_instance_property', scene_path: HOST, node_path: 'Placed', property: 'speed', value: 9 });
+    expect(isFailure(r), r.raw).toBe(false);
+    const placed = findNode(parseTscnNodes(readLab(HOST)), 'Placed');
+    expect(placed?.instance, readLab(HOST)).toBeDefined();
+    expect(placed?.props, readLab(HOST)).toEqual({ position: 'Vector2(10, 20)', speed: '9.0' });
+  });
+});

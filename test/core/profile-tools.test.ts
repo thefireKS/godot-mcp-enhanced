@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PROFILE_TOOLS, profileActions } from '../../src/core/profile-tools.js';
+import { PROFILE_TOOLS, profileActions, profileMethods } from '../../src/core/profile-tools.js';
 import { resolveProfile } from '../../src/core/tool-registry.js';
 import { trimToolToActions } from '../../src/core/ToolDispatcher.js';
 
@@ -11,8 +11,17 @@ describe('per-tool profiles', () => {
 
   it('profileActions: a list restricts, "*" does not', () => {
     expect(profileActions('stalopxa', 'ui')).toEqual(new Set(['ui_get_layout']));
-    expect(profileActions('stalopxa', 'game')).toBeNull();
+    expect(profileActions('stalopxa', 'confirm_and_execute')).toBeNull();
+    expect(profileActions('stalopxa', 'game')?.has('game_query')).toBe(true);
     expect(profileActions('full', 'scene')).toBeNull();
+  });
+
+  it('profileMethods: "action.method" entries restrict that action to those methods', () => {
+    expect(profileMethods('stalopxa', 'game', 'game_query')?.has('ping')).toBe(true);
+    expect(profileMethods('stalopxa', 'game', 'game_query')?.has('get_performance')).toBe(false);
+    expect(profileMethods('stalopxa', 'game', 'game_playtest')?.has('playtest.step_until')).toBe(true);
+    expect(profileMethods('stalopxa', 'game', 'monitor_start')).toBeNull();
+    expect(profileMethods('stalopxa', 'scene', 'add_node')).toBeNull();
   });
 
   it('trimToolToActions drops cut actions and properties scoped only to them', () => {

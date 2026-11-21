@@ -5,7 +5,8 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { EDITOR_PORT, LAB, REPO, godotPath, restoreLab, startEditor, stopEditor, clearProbe } from './harness.js';
+import { CALLS_LOG, EDITOR_PORT, LAB, REPO, godotPath, restoreLab, startEditor, stopEditor, clearProbe } from './harness.js';
+import { PROFILE_TOOLS } from '../../src/core/profile-tools.js';
 
 const MARKER = 'assign-godot.sh: pinned port';
 
@@ -50,10 +51,39 @@ export default async function setup(): Promise<() => Promise<void>> {
   // import once so new addon scripts / probe files have their cache
   const imp = spawnSync('perl', ['-e', 'alarm 300; exec @ARGV', godotPath(), '--headless', '--import', '--path', LAB], { encoding: 'utf8' });
   if (imp.status !== 0) process.stderr.write(`[stalopxa] import exit ${imp.status}\n`);
+  writeFileSync(CALLS_LOG, '');
   await startEditor();
   process.stderr.write(`[stalopxa] lab editor up on ${EDITOR_PORT} (${LAB})\n`);
   return async () => {
     await stopEditor();
     clearProbe();
+    if (!process.env.STALOPXA_SKIP_COVERAGE) checkCoverage();
   };
+}
+
+/** Every tool/action/method the stalopxa profile keeps must have been called by some test. */
+function checkCoverage(): void {
+  const called = new Set<string>();
+  for (const line of readFileSync(CALLS_LOG, 'utf8').split('\n')) {
+    if (!line) continue;
+    const [tool, action, method] = line.split('\t');
+    called.add(tool);
+    called.add(`${tool}.${action}`);
+    called.add(`${tool}.${action}.${method}`);
+  }
+  const missing: string[] = [];
+  for (const [tool, spec] of Object.entries(PROFILE_TOOLS.stalopxa)) {
+    if (spec === '*') {
+      if (!called.has(tool)) missing.push(tool);
+      continue;
+    }
+    for (const entry of spec) if (!called.has(`${tool}.${entry}`)) missing.push(`${tool}.${entry}`);
+  }
+  if (missing.length > 0) {
+    process.stderr.write(`[stalopxa] profile entries no test calls:\n  ${missing.join('\n  ')}\n`);
+    // a partial run (one file, -t filter) cannot cover everything
+    if (!process.env.STALOPXA_PARTIAL) process.exitCode = 1;
+  } else {
+    process.stderr.write('[stalopxa] every profile entry is called by a test\n');
+  }
 }
