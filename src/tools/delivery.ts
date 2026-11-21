@@ -292,7 +292,10 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
     const issues: Issue[] = [];
     let scriptPaths: string[] = [];
 
-    if (scope === 'script') {
+    // scope=scene checks the scripts that scene references (as scope=script does), not the whole
+    // project: past 200 project scripts the project-wide pass is skipped, which let a scene with a
+    // script that does not parse pass delivery
+    if (scope === 'script' || scope === 'scene') {
       if (resolvedScriptPath) scriptPaths = [resolvedScriptPath];
       if (resolvedScenePath) {
         if (existsSync(resolvedScenePath)) {
