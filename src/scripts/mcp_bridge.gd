@@ -109,6 +109,7 @@ const ALLOWED_METHODS := [
 	"get_meta", "has_meta", "has_signal", "get_signal_list", "get_signal_connection_list",
 	"get_incoming_connections", "get_index", "get_groups", "is_in_group",
 	"is_inside_tree", "is_part_of_edited_scene", "get_owner",
+	"can_process",  # false while the tree is paused (playtest.freeze)
 ]
 
 # P1-6 (2026-07-06 RCE 审查): EXTRA_METHODS 危险方法黑名单 — 即使 env GODOT_MCP_BRIDGE_EXTRA_METHODS
