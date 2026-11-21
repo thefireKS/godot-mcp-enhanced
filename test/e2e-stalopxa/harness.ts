@@ -226,7 +226,7 @@ export async function stopEditor(): Promise<void> {
 
 const PROJECT_TOOLS = new Set(['scene', 'script', 'uid', 'qa', 'game', 'tilemap', 'runtime', 'validation', 'analysis', 'screenshot', 'project', 'runtime_assert', 'translation', 'ui', 'audit']);
 
-export interface CallResult { raw: string; json: any; isError: boolean }
+export interface CallResult { raw: string; json: any; isError: boolean; images: { data: string; mimeType: string }[] }
 
 export class Mcp {
   client!: Client;
@@ -308,7 +308,8 @@ export class Mcp {
     for (const t of texts) {
       try { json = JSON.parse(t); break; } catch { /* not json */ }
     }
-    return { raw: text, json, isError: r.isError === true };
+    const images = (r.content ?? []).filter((c: any) => c.type === 'image').map((c: any) => ({ data: c.data, mimeType: c.mimeType }));
+    return { raw: text, json, isError: r.isError === true, images };
   }
 }
 

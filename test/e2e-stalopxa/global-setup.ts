@@ -7,6 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CALLS_LOG, EDITOR_PORT, LAB, REPO, godotPath, restoreLab, startEditor, stopEditor, clearProbe } from './harness.js';
 import { PROFILE_TOOLS } from '../../src/core/profile-tools.js';
+import { PROPOSED_CUTS, UNTESTED } from './untested.js';
 
 const MARKER = 'assign-godot.sh: pinned port';
 
@@ -77,8 +78,15 @@ function checkCoverage(): void {
       if (!called.has(tool)) missing.push(tool);
       continue;
     }
-    for (const entry of spec) if (!called.has(`${tool}.${entry}`)) missing.push(`${tool}.${entry}`);
+    for (const entry of spec) {
+      const key = `${tool}.${entry}`;
+      if (!called.has(key) && !(key in UNTESTED)) missing.push(key);
+      if (called.has(key) && key in UNTESTED) process.stderr.write(`[stalopxa] ${key} is called now: drop it from UNTESTED\n`);
+    }
   }
+  const untested = Object.keys(UNTESTED).length;
+  const cuts = Object.keys(PROPOSED_CUTS).length;
+  process.stderr.write(`[stalopxa] untested by design: ${untested}; proposed cuts: ${cuts} (test/e2e-stalopxa/untested.ts)\n`);
   if (missing.length > 0) {
     process.stderr.write(`[stalopxa] profile entries no test calls:\n  ${missing.join('\n  ')}\n`);
     // a partial run (one file, -t filter) cannot cover everything
