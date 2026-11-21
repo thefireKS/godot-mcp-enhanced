@@ -522,6 +522,27 @@ export function getToolDefinitions(): Tool[] {
             default: ['.png', '.jpg', '.jpeg', '.webp', '.svg', '.mp3', '.ogg', '.wav', '.ttf', '.otf', '.glb', '.gltf'],
           },
           recursive: { type: 'boolean', description: 'Scan subdirectories recursively (default true)', default: true },
+          // assert (headless, on the main scene; node paths start at its root name, e.g. "GameSelect/Footer/Quit")
+          assertion_type: { type: 'string', enum: ['node_exists', 'property_equals', 'signal_connected', 'node_count'], description: 'assert: what to check' },
+          path: { type: 'string', description: 'assert: node path (node_exists/property_equals/signal_connected)' },
+          property: { type: 'string', description: 'assert: property name (property_equals)' },
+          expected: { description: 'assert: expected value (property_equals; compared as text)' },
+          signal: { type: 'string', description: 'assert: signal name (signal_connected)' },
+          target: { type: 'string', description: 'assert: target node path (signal_connected)' },
+          method: { type: 'string', description: 'assert: target method (signal_connected)' },
+          parent: { type: 'string', description: 'assert: parent node path (node_count)' },
+          count: { type: 'number', description: 'assert: expected child count (node_count)' },
+          // stress
+          node_type: { type: 'string', description: 'stress: node type to create and free (whitelisted)' },
+          iterations: { type: 'number', description: 'stress: how many nodes (1-10000, default 100)' },
+          // validate_gdd / chain_verify
+          gdd_path: { type: 'string', description: 'validate_gdd: GDD markdown file (res:// or project-relative)' },
+          verdict: { type: 'string', description: 'chain_verify: the verdict to question' },
+          context: { type: 'string', description: 'chain_verify: what the verdict is based on' },
+          // export
+          preset: { type: 'string', description: 'export_get_preset/export_build: preset name from export_presets.cfg' },
+          output_path: { type: 'string', description: 'export_build: output file (absolute, inside the project; default: the preset\'s export_path)' },
+          debug: { type: 'boolean', description: 'export_build: debug export instead of release (default false)' },
           godot_path: { type: 'string', description: 'Override the Godot binary path (optional; takes precedence over project config and env vars)' },
         },
         required: ['action'],
