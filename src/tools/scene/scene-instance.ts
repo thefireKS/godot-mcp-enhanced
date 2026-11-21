@@ -5,7 +5,7 @@ import type { ToolContext, ToolResult } from '../../types.js';
 import { textResult } from '../../types.js';
 import { requireProjectPath, resolveWithinRoot, normalizeUserProjectPath } from '../../helpers.js';
 import { findInstanceNode, detachInstance, nodePathToNameAndParent } from '../../tscn/tscn-editor.js';
-import { executeGdscript } from '../../gdscript-executor.js';
+import { executeGdscriptTrusted } from '../../gdscript-executor.js';
 import { normalizeNodePath, gdEscape, escapeForGdLiteral, toSnakeCase, SCENE_TREE_HEADER, opsErrorResult, parseGdscriptResult } from '../shared.js';
 import { gdScriptSetLine, TRY_SET_HELPER, BLOCKED_PROPS } from './helpers.js';
 
@@ -51,6 +51,11 @@ export async function handleInstanceScene(args: Record<string, unknown>, ctx: To
   const p = requireProjectPath(args);
   const scenePath = resolveWithinRoot(p, normalizeUserProjectPath(args.scene_path as string));
   const instancePath = String(args.instance_path);
+  // a scene open in the editor is edited there; writing its file here would be overwritten
+  if (ctx.checkEditorSceneSave) {
+    const sceneGuard = await ctx.checkEditorSceneSave(scenePath);
+    if (sceneGuard.blocked) return opsErrorResult('EDITOR_SCENE_OPEN', sceneGuard.message ?? `Scene open in editor: ${scenePath}`);
+  }
 
   if (!instancePath.endsWith('.tscn') || !/^res:\/\/[a-zA-Z0-9_\-/.]+\.tscn$/.test(instancePath)) {
     return opsErrorResult('INVALID_PARAM', 'instance_path must be a valid res:// path ending in .tscn');
@@ -125,7 +130,8 @@ ${persistSceneBlock(scenePath)}
 `;
 
   const godot = await ctx.findGodot();
-  const result = await executeGdscript({
+  // server-generated script (user values escaped); its atomic save needs DirAccess, which the sandbox refuses
+  const result = await executeGdscriptTrusted({
     godotPath: godot, projectPath: p, code: script, timeout: 30, loadAutoloads: true,
   });
   return parseGdscriptResult(result, [], (msg) => {
@@ -147,6 +153,11 @@ export async function handleSetInstanceProperty(args: Record<string, unknown>, c
 
   const p = requireProjectPath(args);
   const scenePath = resolveWithinRoot(p, normalizeUserProjectPath(args.scene_path as string));
+  // a scene open in the editor is edited there; writing its file here would be overwritten
+  if (ctx.checkEditorSceneSave) {
+    const sceneGuard = await ctx.checkEditorSceneSave(scenePath);
+    if (sceneGuard.blocked) return opsErrorResult('EDITOR_SCENE_OPEN', sceneGuard.message ?? `Scene open in editor: ${scenePath}`);
+  }
   const nodePath = normalizeNodePath(args.node_path as string);
   const rawPropName = String(args.property);
   const propName = toSnakeCase(rawPropName);
@@ -194,7 +205,7 @@ ${persistSceneBlock(scenePath)}
 
   const godot = await ctx.findGodot();
   const loadAutoloads = args.load_autoloads !== false;
-  const result = await executeGdscript({
+  const result = await executeGdscriptTrusted({
     godotPath: godot, projectPath: p, code: script, timeout: 30, loadAutoloads,
   });
   return parseGdscriptResult(result, [], (msg) => {

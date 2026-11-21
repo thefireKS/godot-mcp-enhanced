@@ -121,6 +121,15 @@ describe('1. scene writes go to scene_path, not the scene open in the editor', (
     expect(findNode(parseTscnNodes(readLab(P.target)), 'A')).toBeDefined();
   });
 
+  test('a scene open in another editor tab is refused, not overwritten on disk', async () => {
+    await openProbe(P.target);
+    await openProbe(P.open); // Target stays open in a background tab
+    const r = await mcp.call('scene', { action: 'add_node', scene_path: P.target, node_type: 'Node2D', node_name: 'X' });
+    expect(isFailure(r), r.raw).toBe(true);
+    expect(r.raw).toMatch(/open/i);
+    expect(readLab(P.target)).toBe(FILES['Target.tscn']);
+  });
+
   test('writes to the open scene still go to the editor and persist on save_scene', async () => {
     const r = await mcp.call('scene', { action: 'add_node', scene_path: P.open, node_type: 'Node2D', node_name: 'Live' });
     expect(isFailure(r), r.raw).toBe(false);

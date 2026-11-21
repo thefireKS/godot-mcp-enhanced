@@ -24,6 +24,33 @@ static func get_edited_scene_root(plugin: EditorPlugin = null) -> Node:
 	return null
 
 
+## Code a scene write answers with when its scene_path is not the scene open in the editor:
+## the server then edits that scene's file instead (ToolDispatcher falls back to headless).
+const SCENE_NOT_EDITED := -32011
+
+
+## {} when the write may go to the edited scene; otherwise the SCENE_NOT_EDITED error.
+## An empty scene_path means the edited scene (the editor-only call style).
+static func scene_not_edited(root: Node, scene_path: String) -> Dictionary:
+	if scene_path.strip_edges().is_empty():
+		return {}
+	var want := to_res_path(scene_path)
+	var have := to_res_path(root.scene_file_path) if root != null else ""
+	if want == have:
+		return {}
+	return {"error": {"code": SCENE_NOT_EDITED, "message": "Scene %s is not the scene open in the editor (%s); it is edited on disk instead" % [want, have]}}
+
+
+## res:// form of a project path given as res://, absolute or project-relative.
+static func to_res_path(p: String) -> String:
+	var s := p.strip_edges().replace("\\", "/")
+	if s.is_empty() or s.begins_with("res://"):
+		return s.simplify_path()
+	if s.is_absolute_path():
+		return ProjectSettings.localize_path(s).simplify_path()
+	return ("res://" + s.trim_prefix("./")).simplify_path()
+
+
 ## Find a node by path relative to root.
 ## Strips leading "root/" prefix and leading slashes.
 static func find_node(root: Node, path: String) -> Node:

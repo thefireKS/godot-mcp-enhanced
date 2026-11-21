@@ -67,6 +67,9 @@ func handle_add_node(params: Dictionary, request_id: int) -> Dictionary:
 	var root = ei.get_edited_scene_root()
 	if not root:
 		return {"error": {"code": -32003, "message": "No scene loaded"}}
+	var _not_edited := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not _not_edited.is_empty():
+		return _not_edited
 
 	var node_type: String = params.get("node_type", "Node")
 	var node_name: String = params.get("node_name", "NewNode")
@@ -135,6 +138,9 @@ func handle_remove_node(params: Dictionary, request_id: int) -> Dictionary:
 	var root = ei.get_edited_scene_root()
 	if not root:
 		return {"error": {"code": -32003, "message": "No scene loaded"}}
+	var _not_edited := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not _not_edited.is_empty():
+		return _not_edited
 
 	var node_path: String = params.get("node_path", "")
 	if node_path.is_empty():
@@ -187,6 +193,9 @@ func handle_edit_node(params: Dictionary, request_id: int) -> Dictionary:
 	var root = ei.get_edited_scene_root()
 	if not root:
 		return {"error": {"code": -32003, "message": "No scene loaded"}}
+	var _not_edited := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not _not_edited.is_empty():
+		return _not_edited
 	var node_path: String = params.get("node_path", "")
 	if node_path.is_empty():
 		return {"error": {"code": -32004, "message": "node_path is required"}}
@@ -240,6 +249,9 @@ func handle_batch_add_nodes(params: Dictionary, request_id: int) -> Dictionary:
 	var root = ei.get_edited_scene_root()
 	if not root:
 		return {"error": {"code": -32003, "message": "No scene loaded"}}
+	var _not_edited := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not _not_edited.is_empty():
+		return _not_edited
 	var nodes: Array = params.get("nodes", [])
 	if nodes.is_empty():
 		return {"error": {"code": -32004, "message": "nodes must be a non-empty array"}}

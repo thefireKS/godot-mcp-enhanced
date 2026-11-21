@@ -75,7 +75,8 @@ func handle_open_scene(params: Dictionary) -> Dictionary:
 
 
 func handle_save_scene(params: Dictionary) -> Dictionary:
-	var save_path: String = params.get("path", "")
+	# new_path = save-as target (the TS schema's name); "path" kept for older callers
+	var save_path: String = String(params.get("new_path", params.get("path", "")))
 	var ei := _get_ei()
 	if ei == null:
 		return {"error": {"code": -32000, "message": "EditorInterface not available"}}
@@ -83,6 +84,9 @@ func handle_save_scene(params: Dictionary) -> Dictionary:
 
 	if root == null:
 		return {"error": {"code": -32003, "message": "No scene currently open"}}
+	var _not_edited := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not _not_edited.is_empty():
+		return _not_edited
 
 	if save_path.is_empty():
 		save_path = root.scene_file_path
@@ -179,6 +183,10 @@ func handle_instance_scene(params: Dictionary) -> Dictionary:
 	if root == null:
 		instance.queue_free()
 		return {"error": {"code": -32003, "message": "No edited scene"}}
+	var _not_edited := CommandHelpers.scene_not_edited(root, scene_path)
+	if not _not_edited.is_empty():
+		instance.free()
+		return _not_edited
 	var parent = CommandHelpers.find_node(root, parent_path)
 	if parent == null:
 		parent = root
@@ -216,6 +224,9 @@ func handle_set_instance_property(params: Dictionary, request_id: int = 0) -> Di
 	var root = ei.get_edited_scene_root()
 	if root == null:
 		return {"error": {"code": -32003, "message": "No edited scene"}}
+	var _not_edited := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not _not_edited.is_empty():
+		return _not_edited
 	var target = CommandHelpers.find_node(root, node_path)
 	if target == null:
 		return {"error": {"code": -32002, "message": "Node not found: " + node_path}}

@@ -264,6 +264,8 @@ func _init():
 			add_node(params)
 		"edit_node":
 			edit_node(params)
+		"remove_node":
+			remove_node(params)
 		"batch_add_nodes":
 			batch_add_nodes(params)
 		"load_sprite":
@@ -586,6 +588,59 @@ func edit_node(params):
 	if failed > 0:
 		quit(1)
 
+
+## Remove a node (and its subtree) from a scene file and save it.
+func remove_node(params):
+	log_info("Removing node from scene: " + params.scene_path)
+	var full_scene_path = _sanitize_res_path(params.scene_path)
+	var absolute_scene_path = ProjectSettings.globalize_path(full_scene_path)
+	if not FileAccess.file_exists(absolute_scene_path):
+		log_error("Scene file does not exist: " + absolute_scene_path)
+		quit(1)
+		return
+	var scene = load(full_scene_path)
+	if not scene:
+		log_error("Failed to load scene: " + full_scene_path)
+		quit(1)
+		return
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
+	var node_path: String = String(params.node_path)
+	if node_path.begins_with("/root/"):
+		node_path = node_path.substr(6)
+	elif node_path.begins_with("root/"):
+		node_path = node_path.substr(5)
+	elif node_path.begins_with("/"):
+		node_path = node_path.substr(1)
+	if node_path.begins_with(str(scene_root.name) + "/"):
+		node_path = node_path.substr(str(scene_root.name).length() + 1)
+	var node = scene_root.get_node_or_null(node_path)
+	if node == null:
+		log_error("Node not found: " + String(params.node_path))
+		cleanup_and_quit([scene_root], 1)
+		return
+	if node == scene_root:
+		log_error("Cannot remove the scene root: " + String(params.node_path))
+		cleanup_and_quit([scene_root], 1)
+		return
+	if node.owner != scene_root:
+		log_error("Node belongs to an instanced scene, remove the instance instead: " + String(params.node_path))
+		cleanup_and_quit([scene_root], 1)
+		return
+	node.get_parent().remove_child(node)
+	node.free()
+	var packed_scene = PackedScene.new()
+	var result = packed_scene.pack(scene_root)
+	if result != OK:
+		log_error("Failed to pack scene: " + str(result))
+		cleanup_and_quit([scene_root], 1)
+		return
+	var save_error = _save_atomic(packed_scene, absolute_scene_path, absolute_scene_path)
+	if save_error != OK:
+		log_error("Failed to save scene: " + str(save_error))
+		cleanup_and_quit([scene_root], 1)
+		return
+	print("Node '%s' removed" % String(params.node_path))
+	scene_root.free()
 
 func batch_add_nodes(params):
 	log_info("Batch adding nodes to scene: " + params.scene_path)

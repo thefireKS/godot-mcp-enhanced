@@ -46,6 +46,9 @@ import { getLogger, withRequestLogLevelAsync, withRequestLogFn, type LogLevel } 
 import { resolveProjectPath } from './path-utils.js';
 import { record as recordTelemetry, hashProject, isTelemetryEnabled } from '../telemetry/index.js';
 import type { AgentContextManager } from './agent-context.js';
+
+/** Plugin answer: the write's scene_path is not the scene open in the editor (command_helpers.gd). */
+const SCENE_NOT_EDITED = -32011;
 import { createProgressEmitter, type ProgressEmitter, type ProgressToken } from './progress.js';
 
 /** Known profile names for IDE autocomplete. Unknown strings fall through to resolveProfile(). */
@@ -842,6 +845,12 @@ export class ToolDispatcher {
         logger.toolEnd(callId, toolName, Date.now() - startTime, 'editor_unknown_method_fallback');
         return this.attachFallbackWarning(await this.dispatchTool(toolName, args, startTime, findGodotOverride, progressEmitter, taskAugmented));
       }
+      // The write names a scene other than the one open in the editor (plugin code -32011):
+      // edit that scene's file. The headless path refuses a scene open in another editor tab.
+      if (editorResult.isError === true && this._editorErrorCode(editorResult) === SCENE_NOT_EDITED) {
+        logger.toolEnd(callId, toolName, Date.now() - startTime, 'scene_not_edited_file_edit');
+        return this.attachFallbackWarning(await this.dispatchTool(toolName, args, startTime, findGodotOverride, progressEmitter, taskAugmented));
+      }
       const duration = Date.now() - startTime;
       logger.toolEnd(callId, toolName, duration);
       // I-08: Only append _duration_ms if the editor plugin didn't already include it
@@ -913,6 +922,19 @@ export class ToolDispatcher {
     return opsErrorResult('HANDLER_NULL', `Tool "${effectiveToolName}" registered but handler returned null`);
   }
 
+  /** JSON-RPC error code of an editor error result (nested {error:{code}} or flat {code}). */
+  private _editorErrorCode(result: ToolResult): number | undefined {
+    for (const block of result.content ?? []) {
+      if (block.type !== 'text' || typeof block.text !== 'string') continue;
+      try {
+        const parsed = JSON.parse(block.text) as { error?: { code?: number }; code?: number };
+        const code = parsed.error?.code ?? parsed.code;
+        if (typeof code === 'number') return code;
+      } catch { /* not JSON */ }
+    }
+    return undefined;
+  }
+
   /** P1-1 (2026-07-06 review): 检测 editor 返回是否 -32601 Unknown method
    * (command_handler 不认此 method — TS (tool,action) 工具转发后常见)。 */
   private _isUnknownMethod(result: ToolResult): boolean {
@@ -943,9 +965,12 @@ export class ToolDispatcher {
       const result = await this.editorExecutor.execute(method, { path });
       const first = result.content?.[0];
       const text = first?.type === 'text' ? first.text : '{}';
-      const parsed = JSON.parse(text) as { error?: { code?: number; message?: string } };
-      if (parsed.error?.code === -32009) {
-        return { blocked: true, code: -32009, message: parsed.error.message };
+      // EditorToolExecutor flattens a plugin error to {error: message, code}; accept the nested form too
+      const parsed = JSON.parse(text) as { error?: string | { code?: number; message?: string }; code?: number };
+      const nested = typeof parsed.error === 'object' ? parsed.error : undefined;
+      const code = nested?.code ?? parsed.code;
+      if (code === -32009) {
+        return { blocked: true, code: -32009, message: nested?.message ?? (typeof parsed.error === 'string' ? parsed.error : undefined) };
       }
       return { blocked: false };
     } catch {

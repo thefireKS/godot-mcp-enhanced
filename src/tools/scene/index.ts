@@ -423,10 +423,25 @@ export async function handleTool(
       const spErr = requireScenePath(args.scene_path); if (spErr) return spErr;
       if (!acquireShortRunningSlot()) return opsErrorResult('CONCURRENCY_LIMIT', 'too many concurrent headless operations (max 3). Please wait and retry.');
       try {
-        const p = requireProjectPath(args); const scenePath = resolveWithinRoot(p, normalizeUserProjectPath(args.scene_path as string)); const nodePath = normalizeNodePath(args.node_path as string);
-        const script = `${SCENE_TREE_HEADER}\nfunc _initialize():\n\tif not _mcp_load_scene("${escapeForGdLiteral(scenePath)}"):\n\t\t_mcp_done()\n\t\treturn\n\tvar node = _mcp_get_scene_node("${escapeForGdLiteral(nodePath)}")\n\tif node == null:\n\t\t_mcp_output("error", "Node not found: ${escapeForGdLiteral(nodePath)}")\n\t\t_mcp_done()\n\t\treturn\n\tvar parent = node.get_parent()\n\tvar node_name = node.name\n\tif parent:\n\t\tvar child_owner = node.owner\n\t\tparent.remove_child(node)\n\t\tnode.queue_free()\n\t\t_mcp_output("removed", {"node": "${escapeForGdLiteral(nodePath)}", "name": str(node_name)})\n\telse:\n\t\t_mcp_output("error", "Cannot remove root node")\n\t_mcp_done()\n`;
-        const godot = await ctx.findGodot(); const loadAutoloads = args.load_autoloads !== false;
-        return parseGdscriptResult(await executeGdscript({ godotPath: godot, projectPath: p, code: script, timeout: 30, loadAutoloads }), [], (msg) => msg.includes('not found') ? 'NODE_NOT_FOUND' : 'SCRIPT_EXEC_FAILED', { suggestion: 'Use query_scene_tree to list available nodes, or inspect_node to check a specific path.' });
+        const p = requireProjectPath(args);
+        const scenePath = normalizeUserProjectPath(args.scene_path as string);
+        const absPath = resolveWithinRoot(p, scenePath);
+        if (!existsSync(absPath)) return opsErrorResult('FILE_NOT_FOUND', `Scene file not found: ${scenePath}`);
+        // same editor guard as edit_node: a scene open in the editor is edited there, not on disk
+        if (ctx.checkEditorSceneSave) {
+          const sceneGuard = await ctx.checkEditorSceneSave(absPath);
+          if (sceneGuard.blocked) return opsErrorResult('EDITOR_SCENE_OPEN', sceneGuard.message ?? `Scene open in editor: ${absPath}`);
+        }
+        const nodePath = normalizeNodePath(args.node_path as string);
+        const godot = await ctx.findGodot();
+        const result = await spawnGodot(godot, ['--headless', '--path', p, '--script', ctx.opsScript, 'remove_node', JSON.stringify({ scene_path: scenePath, node_path: nodePath })]);
+        if (result.timedOut) return errorResult('remove_node timed out after 60s.');
+        if (result.exitCode === -1 && result.stdout.startsWith('SPAWN_FAILED:')) return errorResult(result.stdout);
+        if (result.exitCode !== 0) {
+          const reason = /\[ERROR\] (.*)/.exec(result.stderr || result.stdout)?.[1] ?? `exit code ${result.exitCode}`;
+          return opsErrorResult(/not found/i.test(reason) ? 'NODE_NOT_FOUND' : 'SCRIPT_EXEC_FAILED', `remove_node failed: ${reason}`);
+        }
+        return textResult(result.stdout.trim().split('\n').filter((l) => !l.startsWith('[INFO]')).join('\n') || `Removed ${nodePath}`);
       } finally { releaseShortRunningSlot(); }
     }
 
