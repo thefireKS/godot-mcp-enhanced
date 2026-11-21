@@ -60,7 +60,7 @@ export function getToolDefinitions(): Tool[] {
           text: { type: 'string', description: 'screen_text: text to find' },
           present: { type: 'boolean', description: 'screen_text: true = assert the text is present (default), false = assert it is absent' },
           // perf
-          baseline: { type: 'object', description: 'perf: expected performance baseline (e.g. {"fps": 60})' },
+          baseline: { type: 'object', description: 'perf: performance bounds (e.g. {"fps": 60, "frame_time": 0.02}): fps is a minimum, frame_time/physics_time/node_count/object_count are maximums (tolerance applies)' },
           // screenshot_diff(B-1:差异容忍语义,禁用"相似度"措辞;引擎=screenshot 工具 action=diff)
           reference: { type: 'string', description: 'screenshot_diff: reference screenshot path (res://, project-relative or absolute; must be whitelisted)' },
           threshold: { type: 'number', description: 'screenshot_diff: per-pixel difference threshold (0-1, default 0.12). A pixel counts as different only when its normalised RGB distance is strictly greater; smaller is stricter' },
@@ -279,9 +279,14 @@ export async function assertPerf(args: Record<string, unknown>): Promise<ToolRes
   for (const [key, expectedVal] of Object.entries(baseline)) {
     const actualVal = actual[key];
     if (typeof actualVal === 'number') {
-      const ratio = Math.abs(actualVal - expectedVal) / Math.max(Math.abs(expectedVal), 1);
-      if (ratio > tolerance) {
-        mismatch[key] = { expected: expectedVal, actual: actualVal };
+      // a baseline is a bound, not a target: fps must not fall below it, frame/physics time and
+      // node/object counts must not rise above it (a faster game is not a regression)
+      const floor = key === 'fps';
+      const bad = floor
+        ? actualVal < expectedVal * (1 - tolerance)
+        : actualVal > expectedVal * (1 + tolerance);
+      if (bad) {
+        mismatch[key] = { expected: `${floor ? '>=' : '<='} ${expectedVal}`, actual: actualVal };
       }
     } else {
       mismatch[key] = { expected: expectedVal, actual: 'missing' };

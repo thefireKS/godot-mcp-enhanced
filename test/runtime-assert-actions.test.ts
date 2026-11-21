@@ -237,7 +237,7 @@ describe('runtime-assert perf (P0-1)', () => {
     const r = await handleTool('runtime_assert', { action: 'perf', baseline: { fps: 60 } }, {} as never);
     const p = parse(r);
     expect(p.passed).toBe(false);
-    expect((p.mismatch as Record<string, unknown>).fps).toEqual({ expected: 60, actual: 30 });
+    expect((p.mismatch as Record<string, unknown>).fps).toEqual({ expected: '>= 60', actual: 30 });
   });
 
   it('mismatch: 指标缺失(actualVal 非 number)→ passed:false + actual=missing', async () => {
