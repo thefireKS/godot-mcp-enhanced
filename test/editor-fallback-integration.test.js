@@ -47,6 +47,7 @@ const { mockWaitForEditorSecret } = vi.hoisted(() => ({
   mockWaitForEditorSecret: vi.fn().mockResolvedValue('test-secret'),
 }));
 vi.mock('../src/core/editor-auth.js', () => ({
+  readEditorSecret: () => null, // reconnects keep the secret the test gave
   waitForEditorSecret: (...args) => mockWaitForEditorSecret(...args),
 }));
 

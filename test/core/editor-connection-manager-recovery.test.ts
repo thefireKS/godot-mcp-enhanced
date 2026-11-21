@@ -15,6 +15,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WebSocketServer } from 'ws';
 
 vi.mock('../../src/core/editor-auth.js', () => ({
+  readEditorSecret: () => null, // reconnects keep the secret the test gave
   waitForEditorSecret: vi.fn(),
 }));
 
