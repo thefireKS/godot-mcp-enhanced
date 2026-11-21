@@ -18,7 +18,7 @@ describe('per-tool profiles', () => {
 
   it('profileMethods: "action.method" entries restrict that action to those methods', () => {
     expect(profileMethods('stalopxa', 'game', 'game_query')?.has('ping')).toBe(true);
-    expect(profileMethods('stalopxa', 'game', 'game_query')?.has('get_performance')).toBe(false);
+    expect(profileMethods('stalopxa', 'game', 'game_query')?.has('get_scene_stats')).toBe(false);
     expect(profileMethods('stalopxa', 'game', 'game_playtest')?.has('playtest.step_until')).toBe(true);
     expect(profileMethods('stalopxa', 'game', 'monitor_start')).toBeNull();
     expect(profileMethods('stalopxa', 'scene', 'add_node')).toBeNull();

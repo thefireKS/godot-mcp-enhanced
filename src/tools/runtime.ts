@@ -301,6 +301,10 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
       if (!existsSync(join(p, 'project.godot'))) {
         return textResult(`Error: Not a Godot project (no project.godot found): ${p}`);
       }
+      // without GUT Godot just fails to load the runner and exits 0: say so instead of an empty pass
+      if (!existsSync(join(p, 'addons', 'gut', 'gut_cmdln.gd'))) {
+        return opsErrorResult('GUT_NOT_INSTALLED', 'run_tests runs GUT unit tests, but the project has no addons/gut/gut_cmdln.gd. Install GUT (https://github.com/bitwes/Gut) or run your own test scripts with execute_gdscript.');
+      }
       if (!acquireShortRunningSlot()) return textResult('Error: too many concurrent headless operations (max 3). Please wait and retry.');
       const rawTestScript = (args.test_script as string) || 'res://test/';
       // I-SEC-08: Validate test_script starts with res:// to prevent filesystem traversal
