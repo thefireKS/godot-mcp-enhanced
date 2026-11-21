@@ -221,6 +221,9 @@ func _initialize():
 \t\treturn
 \tvar _type = "${nodeType}"
 \tvar _iters = ${iterations}
+\t# let the main scene and autoloads finish their first frames: their own objects are not a leak
+\tfor _w in range(10):
+\t\tawait self.process_frame
 \tvar _obj_before = Performance.get_monitor(Performance.OBJECT_COUNT)
 \tvar _mem_before = Performance.get_monitor(Performance.MEMORY_STATIC)
 \tvar _peak = _mem_before
