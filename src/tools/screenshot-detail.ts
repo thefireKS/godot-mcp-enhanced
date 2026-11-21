@@ -21,8 +21,15 @@ export function parseDetailLevel(value: unknown): DetailLevel {
  * 解码 PNG buffer 为 RGBA 像素数据。
  * @throws 如果不是有效 PNG
  */
+/** Bytes after the IEND chunk (some exporters pad files) make pngjs throw; viewers ignore them. */
+export function trimPngTrailer(buf: Buffer): Buffer {
+  const at = buf.lastIndexOf(Buffer.from('IEND'));
+  // IEND: 4-byte length (0) + "IEND" + 4-byte CRC
+  return at >= 4 && buf.length > at + 8 ? buf.subarray(0, at + 8) : buf;
+}
+
 export function decodePng(pngBuffer: Buffer): { width: number; height: number; data: Buffer } {
-  const png = PNG.sync.read(pngBuffer);
+  const png = PNG.sync.read(trimPngTrailer(pngBuffer));
   return { width: png.width, height: png.height, data: png.data };
 }
 
