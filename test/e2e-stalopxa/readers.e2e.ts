@@ -108,6 +108,12 @@ describe('11. engine class_info', () => {
 
 describe('12. errors reach the client as text', () => {
   test('a missing node in the open scene names the node', async () => {
+    const o = await mcp.call('scene', { action: 'open_scene', scene_path: 'res://scenes/ui/GameSelect.tscn' });
+    expect(isFailure(o), o.raw).toBe(false);
+    for (let i = 0; i < 20; i++) {
+      if ((await mcp.call('godot_get_context', {})).json?.data?.scene?.path === 'res://scenes/ui/GameSelect.tscn') break;
+      await new Promise((res) => setTimeout(res, 250));
+    }
     const r = await mcp.call('scene', { action: 'edit_node', scene_path: 'res://scenes/ui/GameSelect.tscn', node_path: 'NoSuchNode_xyz', properties: { visible: false } });
     expect(isFailure(r)).toBe(true);
     expect(r.raw).not.toMatch(/Internal error/);
