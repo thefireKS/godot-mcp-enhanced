@@ -1797,12 +1797,16 @@ func _cmd_send_text(params: Dictionary) -> Variant:
 	if text.length() > 1000:
 		return {"error": {"code": -1, "message": "Text too long: %d chars (max 1000)" % text.length()}}
 	for ch in text:
-		var event := InputEventKey.new()
-		event.unicode = ch.unicode_at(0)
-		event.pressed = true
-		Input.parse_input_event(event)
-		event.pressed = false
-		Input.parse_input_event(event)
+		# separate press/release events: parse_input_event may queue the event, so flipping
+		# pressed on the same object afterwards turned both deliveries into releases
+		var down := InputEventKey.new()
+		down.unicode = ch.unicode_at(0)
+		down.pressed = true
+		Input.parse_input_event(down)
+		var up := InputEventKey.new()
+		up.unicode = ch.unicode_at(0)
+		up.pressed = false
+		Input.parse_input_event(up)
 	return {"success": true, "characters": text.length()}
 
 
