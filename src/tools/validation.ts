@@ -237,9 +237,10 @@ export async function batchValidateScripts(
     '--headless', '--path', projectPath, '--script', validatorPath,
   ], { timeoutMs: globalTimeoutMs });
 
+  // Godot prints "SCRIPT ERROR: Parse Error" to stderr (stdout on Windows consoles): read both
   const output = spawnResult.exitCode === -1 && !spawnResult.timedOut && spawnResult.stdout.startsWith('SPAWN_FAILED:')
     ? 'SPAWN_ERROR: ' + spawnResult.stdout.replace('SPAWN_FAILED: ', '')
-    : spawnResult.stdout;
+    : spawnResult.stdout + (spawnResult.stderr ? '\n' + spawnResult.stderr : '');
 
   if (output.startsWith('SPAWN_ERROR:')) {
     try { rmSync(listPath, { force: true }); } catch (e) { getLogger().debug('validation', `cleanup list file: ${e instanceof Error ? e.message : e}`); }

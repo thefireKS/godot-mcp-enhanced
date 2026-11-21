@@ -95,6 +95,12 @@ export function scanScriptSandboxOrThrow(content: string, filePath: string): Too
   return null;
 }
 
+/** A validation note is advisory; a reverted (or failed-to-revert) edit is an error. */
+function revertResult(msg: string): ToolResult {
+  if (/REVERTED|CRITICAL/.test(msg)) return opsErrorResult('PARSE_ERROR', msg);
+  return textResult(msg);
+}
+
 async function validateAndRevert(
   fullPath: string,
   rawFile: string,
@@ -612,11 +618,11 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
 
           if (godotPath) {
             const revertMsg = await validateAndRevert(fullPath, rawFile, godotPath, projectPath);
-            if (revertMsg) return textResult(revertMsg);
+            if (revertMsg) return revertResult(revertMsg);
           }
           if (isCsharp && autoValidate) {
             const revertMsg = await csharpValidateAndRevert(fullPath, rawFile, projectPath);
-            if (revertMsg) return textResult(revertMsg);
+            if (revertMsg) return revertResult(revertMsg);
           }
 
           const count = normalizedContent.split(normalizedSearch).length - 1;
@@ -663,11 +669,11 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
 
         if (godotPath) {
           const revertMsg = await validateAndRevert(fullPath, rawFile, godotPath, projectPath);
-          if (revertMsg) return textResult(revertMsg);
+          if (revertMsg) return revertResult(revertMsg);
         }
         if (isCsharp && autoValidate) {
           const revertMsg = await csharpValidateAndRevert(fullPath, rawFile, projectPath);
-          if (revertMsg) return textResult(revertMsg);
+          if (revertMsg) return revertResult(revertMsg);
         }
 
         const dupWarns = detectDuplicateLines(finalContent.split(/\r?\n/));
@@ -796,11 +802,11 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
       if (godotPath) {
         const ctxInfo = `Lines ${startLine}-${endLine}:\n${beforeLines.join('\n')}\n→\n${adjustedLines.join('\n')}`;
         const revertMsg = await validateAndRevert(fullPath, rawFile, godotPath, projectPath, ctxInfo);
-        if (revertMsg) return textResult(revertMsg);
+        if (revertMsg) return revertResult(revertMsg);
       }
       if (isCsharp && autoValidate) {
         const revertMsg = await csharpValidateAndRevert(fullPath, rawFile, projectPath);
-        if (revertMsg) return textResult(revertMsg);
+        if (revertMsg) return revertResult(revertMsg);
       }
 
       const afterLines = adjustedLines;
