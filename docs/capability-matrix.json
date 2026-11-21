@@ -6287,6 +6287,79 @@
             "description": "Scan subdirectories recursively (default true)",
             "default": true
           },
+          "assertion_type": {
+            "type": "string",
+            "enum": [
+              "node_exists",
+              "property_equals",
+              "signal_connected",
+              "node_count"
+            ],
+            "description": "assert: what to check"
+          },
+          "path": {
+            "type": "string",
+            "description": "assert: node path (node_exists/property_equals/signal_connected)"
+          },
+          "property": {
+            "type": "string",
+            "description": "assert: property name (property_equals)"
+          },
+          "expected": {
+            "description": "assert: expected value (property_equals; compared as text)"
+          },
+          "signal": {
+            "type": "string",
+            "description": "assert: signal name (signal_connected)"
+          },
+          "target": {
+            "type": "string",
+            "description": "assert: target node path (signal_connected)"
+          },
+          "method": {
+            "type": "string",
+            "description": "assert: target method (signal_connected)"
+          },
+          "parent": {
+            "type": "string",
+            "description": "assert: parent node path (node_count)"
+          },
+          "count": {
+            "type": "number",
+            "description": "assert: expected child count (node_count)"
+          },
+          "node_type": {
+            "type": "string",
+            "description": "stress: node type to create and free (whitelisted)"
+          },
+          "iterations": {
+            "type": "number",
+            "description": "stress: how many nodes (1-10000, default 100)"
+          },
+          "gdd_path": {
+            "type": "string",
+            "description": "validate_gdd: GDD markdown file (res:// or project-relative)"
+          },
+          "verdict": {
+            "type": "string",
+            "description": "chain_verify: the verdict to question"
+          },
+          "context": {
+            "type": "string",
+            "description": "chain_verify: what the verdict is based on"
+          },
+          "preset": {
+            "type": "string",
+            "description": "export_get_preset/export_build: preset name from export_presets.cfg"
+          },
+          "output_path": {
+            "type": "string",
+            "description": "export_build: output file (absolute, inside the project; default: the preset's export_path)"
+          },
+          "debug": {
+            "type": "boolean",
+            "description": "export_build: debug export instead of release (default false)"
+          },
           "godot_path": {
             "type": "string",
             "description": "Override the Godot binary path (optional; takes precedence over project config and env vars)"
@@ -6316,6 +6389,23 @@
         "directory",
         "extensions",
         "recursive",
+        "assertion_type",
+        "path",
+        "property",
+        "expected",
+        "signal",
+        "target",
+        "method",
+        "parent",
+        "count",
+        "node_type",
+        "iterations",
+        "gdd_path",
+        "verdict",
+        "context",
+        "preset",
+        "output_path",
+        "debug",
         "godot_path"
       ],
       "readonly": false,
@@ -6355,8 +6445,8 @@
       },
       "size": {
         "descBytes": 153,
-        "schemaBytes": 2514,
-        "totalBytes": 2667
+        "schemaBytes": 4178,
+        "totalBytes": 4331
       },
       "annotations": {
         "readOnlyHint": false,
