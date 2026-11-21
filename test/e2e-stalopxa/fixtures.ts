@@ -11,6 +11,7 @@ export const ENTITY_SCRIPT = 'res://_mcp_probe/entity.gd';
 export const TILES = 'res://_mcp_probe/Tiles.tscn';
 export const TOOLED = 'res://_mcp_probe/Tooled.tscn';
 export const DATA = 'res://_mcp_probe/Data.tres';
+export const HOST = 'res://_mcp_probe/Host.tscn';
 
 export const FILES: Record<string, string> = {
   'Open.tscn': `[gd_scene format=3]
@@ -75,6 +76,17 @@ func _ready() -> void:
 [node name="Tooled" type="Node2D"]
 script = ExtResource("1_t")
 data = ExtResource("2_d")
+`,
+  'Host.tscn': `[gd_scene load_steps=2 format=3]
+
+[ext_resource type="PackedScene" path="res://_mcp_probe/Entity.tscn" id="1_e"]
+
+[node name="Host" type="Node2D"]
+
+[node name="A" type="Node2D" parent="."]
+
+[node name="Placed" parent="." instance=ExtResource("1_e")]
+position = Vector2(10, 20)
 `,
   'Tiles.tscn': `[gd_scene load_steps=2 format=3]
 

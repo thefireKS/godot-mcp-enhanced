@@ -449,7 +449,7 @@ func _initialize():
 \t\tprint("COMMIT_RESULT: " + JSON.stringify({"success": false, "saved": false, "error": "Failed to load scene", "results": []}))
 \t\tquit()
 \t\treturn
-\tvar inst = scene.instantiate()
+\tvar inst = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
 ${opBlocks.join('\n')}${stopBlock}
 ${saveBlock}
 \tquit()

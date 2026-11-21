@@ -474,7 +474,7 @@ func add_node(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		quit(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)  # keeps sub-instances as instances (only overrides get packed)
 
 	var parent_path = "root"
 	if params.has("parent_node_path"):
@@ -540,7 +540,7 @@ func edit_node(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		quit(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)  # keeps sub-instances as instances (only overrides get packed)
 	# node_path 规范化：TS 侧 normalizeNodePath 传 "/root/Root/X" 格式，
 	# scene_root 是 instantiate 出来的 PackedScene 根，未挂 SceneTree，绝对路径找不到。
 	# 复用 add_node parent_path 规范化逻辑：剥 "/root/" / "root/" 前缀，转相对路径。
@@ -658,7 +658,7 @@ func batch_add_nodes(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		quit(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)  # keeps sub-instances as instances (only overrides get packed)
 	var nodes = params.nodes
 	var added_count = 0
 	var failed_count = 0
@@ -741,7 +741,7 @@ func load_sprite(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		quit(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)  # keeps sub-instances as instances (only overrides get packed)
 
 	var node_path = params.node_path
 	if node_path.begins_with("root/"):
@@ -812,7 +812,7 @@ func export_mesh_library(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		quit(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)  # keeps sub-instances as instances (only overrides get packed)
 	var mesh_library = MeshLibrary.new()
 
 	var mesh_item_names = params.mesh_item_names if params.has("mesh_item_names") else []
@@ -887,7 +887,7 @@ func save_scene(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		quit(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)  # keeps sub-instances as instances (only overrides get packed)
 
 	var save_path = _sanitize_res_path(params.new_path) if params.has("new_path") else full_scene_path
 

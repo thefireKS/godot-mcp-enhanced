@@ -168,7 +168,9 @@ func handle_instance_scene(params: Dictionary) -> Dictionary:
 	if not (instance_res is PackedScene):
 		return {"error": {"code": -32000, "message": "NOT_A_PACKED_SCENE: " + instance_path}}
 
-	var instance = instance_res.instantiate()
+	# GEN_EDIT_STATE_INSTANCE: the packed scene then stores only values that differ from the
+	# instanced scene, not its root's script/collision/exports as overrides
+	var instance = instance_res.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE)
 	if not node_name.is_empty():
 		instance.name = node_name
 

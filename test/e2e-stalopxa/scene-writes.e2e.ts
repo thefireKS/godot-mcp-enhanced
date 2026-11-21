@@ -4,7 +4,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { LAB, Mcp, findNode, isFailure, labDirt, parseTscnNodes, readLab, resetProbe, restoreLab, clearProbe } from './harness.js';
-import { DATA, ENTITY, ENTITY_SCRIPT, P, TOOLED, writeFixtures, FILES } from './fixtures.js';
+import { DATA, HOST, ENTITY, ENTITY_SCRIPT, P, TOOLED, writeFixtures, FILES } from './fixtures.js';
 
 const mcp = new Mcp();
 
@@ -195,6 +195,14 @@ describe('5. instance_scene keeps the instance clean', () => {
   }
   test('into the open scene', () => check(P.open));
   test('into another scene', () => check(P.target));
+  test('editing a scene on disk leaves its instances as they were', async () => {
+    const r = await mcp.call('scene', { action: 'edit_node', scene_path: HOST, node_path: 'A', properties: { visible: false } });
+    expect(isFailure(r), r.raw).toBe(false);
+    const placed = findNode(parseTscnNodes(readLab(HOST)), 'Placed');
+    expect(placed?.instance, readLab(HOST)).toBeDefined();
+    expect(placed?.props, readLab(HOST)).toEqual({ position: 'Vector2(10, 20)' });
+    expect(findNode(parseTscnNodes(readLab(HOST)), 'Body')).toBeUndefined();
+  });
 });
 
 describe('6. save_scene writes only its own scene', () => {

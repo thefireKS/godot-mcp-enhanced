@@ -103,7 +103,7 @@ export const SCENE_TREE_HEADER = [
   '	if _sr == null:',
   '		_mcp_output("error", "Failed to load scene: " + sp)',
   '		return false',
-  '	_mcp_scene_instance = _sr.instantiate()',
+  '	_mcp_scene_instance = _sr.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)',  // sub-instances repack as instances, not as copies with overrides
   '	_r.add_child(_mcp_scene_instance)',
   '	return true',
   '',

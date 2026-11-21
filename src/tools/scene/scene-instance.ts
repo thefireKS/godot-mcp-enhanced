@@ -107,7 +107,7 @@ func _initialize():
 \t\t_mcp_output("error", "Resource is not a PackedScene: ${escapeForGdLiteral(instancePath)}")
 \t\t_mcp_done()
 \t\treturn
-\tvar _inst = _scene_res.instantiate()
+\tvar _inst = _scene_res.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE)
 \tif _inst == null:
 \t\t_mcp_output("error", "Failed to instantiate: ${escapeForGdLiteral(instancePath)}")
 \t\t_mcp_done()
