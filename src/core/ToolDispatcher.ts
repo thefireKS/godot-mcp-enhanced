@@ -54,6 +54,12 @@ import { createProgressEmitter, type ProgressEmitter, type ProgressToken } from 
 const SCENE_NOT_EDITED = -32011;
 
 /**
+ * Tools the server answers itself, never forwarded to the editor plugin: with the editor down
+ * they must still work (manage_tools reconnect is how the link comes back).
+ */
+const SERVER_LOCAL_TOOLS = new Set(['manage_tools', 'godot_get_context']);
+
+/**
  * A tool's schema reduced to the given actions: the action enum, and every property whose
  * description is scoped only to dropped actions ("ui_create_control/ui_set_layout: …").
  */
@@ -877,7 +883,7 @@ export class ToolDispatcher {
     progressEmitter: ProgressEmitter | undefined,
     taskAugmented?: boolean,
   ): Promise<ToolResult> {
-    if (currentMode === 'editor' && currentExecutor) {
+    if (currentMode === 'editor' && currentExecutor && !SERVER_LOCAL_TOOLS.has(toolName)) {
       const logger = getLogger();
       const callId = logger.toolStart(toolName, args);
       const editorResult = await currentExecutor.execute(toolName, args);
