@@ -72,17 +72,25 @@ func _ready() -> void:
 	_command_handler.name = "command_handler"
 	add_child(_command_handler)
 
-	_generate_and_write_secret()
+	# The key file is written only once this instance listens: a second Godot on the project (an
+	# --import/--export run, another editor) must not overwrite the live editor's key, nor delete
+	# it on exit. The secret itself is needed first (the server refuses to start without one).
+	var _write_key := _generate_and_write_secret()
 	_start_server()
+	if _current_port > 0:
+		_write_key.call()
+	else:
+		_secret_file = ""  # nothing of ours on disk to delete on exit
 
-func _generate_and_write_secret() -> void:
+## Generates the secret (or reuses the persistent one) and returns the callable that writes it.
+func _generate_and_write_secret() -> Callable:
 	# I-3 SECURITY: secret 明文写入 .godot/mcp_editor.key。Godot FileAccess 无权限参数(无法设 0600)。
 	# 本地单用户开发场景可接受;多用户/共享主机需手动 chmod 0600(Linux/macOS)或 icacls 限制(Windows),
 	# 否则同机其他用户可读 secret 导致本地提权。详见 CLAUDE.md bridge 规则“多用户环境不安全”。
 	var project_dir: String = _get_project_dir()
 	if project_dir == "":
 		push_warning("[MCP] Cannot determine project dir; editor auth disabled")
-		return
+		return func(): pass
 	var godot_dir: String = project_dir.path_join(".godot")
 	var dir := DirAccess.open(project_dir)
 	if dir and not dir.dir_exists(".godot"):
@@ -98,12 +106,12 @@ func _generate_and_write_secret() -> void:
 		if _existing.length() >= 32:
 			_secret = _existing
 			print("[MCP] Reusing persistent editor secret (GODOT_MCP_EDITOR_PERSISTENT_SECRET=true)")
-			return
+			return func(): pass
 	_secret = _generate_secret()
 	if _secret.length() < 32:
 		push_error("[MCP] Secret generation failed — WebSocket server will not start")
 		_secret = ""
-		return
+		return func(): pass
 	# Windows: FileAccess.close 走 atomic rename(drivers/windows/file_access_windows.cpp:276, Godot #40366),
 	# 杀软拦 rename → "Safe save failed" 红字(非致命但误导用户)。改用 PowerShell WriteAllText 直接写绕开。
 	# 配合 _restrict_secret_permissions 用 icacls USERNAME:M + /inheritance:r(USERNAME Modify、其他用户无权限,
@@ -114,6 +122,10 @@ func _generate_and_write_secret() -> void:
 	# 指向任意文件,WriteAllText/FileAccess.open 均 follow symlink 覆盖目标文件。读方 editor-auth.ts
 	# 已有 lstatSync 兜底(命中 symlink 降级 headless),此处写方对称加固防 follow 写目标。
 	# 与 src/scripts/mcp_bridge.gd:_write_secret_to_file DUPLICATE 同步。
+	return _write_secret_file
+
+
+func _write_secret_file() -> void:
 	var write_ok := false
 	if OS.get_name() == "Windows":
 		OS.set_environment("_MCP_SECRET_TMP", _secret)
