@@ -45,3 +45,27 @@ describe('per-tool profiles', () => {
     expect(trimToolToActions(tool as never, null)).toBe(tool);
   });
 });
+
+describe('applyProfileText', () => {
+  it('keeps only listed params with their short text, drops nested descriptions', async () => {
+    const { applyProfileText } = await import('../../src/core/profile-text.js');
+    const tool = {
+      name: 'x', description: 'long long',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['a'], description: 'old' },
+          keep: { type: 'object', description: 'old', properties: { inner: { type: 'number', description: 'nested' } } },
+          drop: { type: 'string', description: 'gone' },
+        },
+        required: ['action', 'drop'],
+      },
+    };
+    const out = applyProfileText(tool as never, { desc: 'short', props: { action: 'Operation', keep: 'Kept' } }) as any;
+    expect(out.description).toBe('short');
+    expect(Object.keys(out.inputSchema.properties)).toEqual(['action', 'keep']);
+    expect(out.inputSchema.properties.action).toEqual({ type: 'string', enum: ['a'], description: 'Operation' });
+    expect(out.inputSchema.properties.keep.properties.inner).toEqual({ type: 'number' });
+    expect(out.inputSchema.required).toEqual(['action']);
+  });
+});

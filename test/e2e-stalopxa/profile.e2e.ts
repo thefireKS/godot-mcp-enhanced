@@ -1,11 +1,14 @@
 /**
- * The stalopxa profile: only the tools and actions the 2D project uses are listed and callable.
+ * The stalopxa profile: only the tools and actions the 2D project uses are listed and callable,
+ * everything in CUT is refused, and the schemas + server instructions fit the budget.
  */
 import { Mcp, isFailure } from './harness.js';
-
 import { PROFILE_TOOLS } from '../../src/core/profile-tools.js';
+import { CUT } from './untested.js';
+import { PROFILE_TEXT } from '../../src/core/profile-text.js';
 
-const EXPECTED_TOOLS = Object.keys(PROFILE_TOOLS.stalopxa).sort();
+const SPEC = PROFILE_TOOLS.stalopxa;
+const EXPECTED_TOOLS = Object.keys(SPEC).sort();
 
 const lab = new Mcp();
 const full = new Mcp();
@@ -24,49 +27,59 @@ function actions(tools: any[], name: string): string[] {
 
 describe('stalopxa profile', () => {
   test('lists exactly the kept tools', async () => {
-    const names = (await lab.listToolNames()).sort();
-    expect(names).toEqual(EXPECTED_TOOLS);
+    expect((await lab.listToolNames()).sort()).toEqual(EXPECTED_TOOLS);
   });
 
-  test('cut actions are gone from the schemas; kept ones are all there', async () => {
+  test('each kept tool offers exactly its kept actions (and game its kept methods)', async () => {
     const tools = await lab.listTools();
-    expect(actions(tools, 'scene')).not.toContain('query_scene_tree');
-    expect(actions(tools, 'scene')).not.toContain('health_check');
-    expect(actions(tools, 'scene')).not.toContain('create_3d_node');
-    expect(actions(tools, 'script')).not.toContain('generate_test');
-    expect(actions(tools, 'validation')).not.toContain('import_resources');
-    expect(actions(tools, 'ui')).toEqual(['ui_get_layout']);
-    expect(actions(tools, 'uid')).not.toContain('uid_set');
-    expect(actions(tools, 'translation')).toEqual(['translation_read']);
-    for (const [tool, spec] of Object.entries(PROFILE_TOOLS.stalopxa)) {
+    for (const [tool, spec] of Object.entries(SPEC)) {
       if (spec === '*') continue;
       const want = [...new Set(spec.map((e) => (e.includes('.') ? e.slice(0, e.indexOf('.')) : e)))].sort();
       expect(actions(tools, tool).sort(), tool).toEqual(want);
     }
-    const gameMethods: string[] = tools.find((t: any) => t.name === 'game')?.inputSchema?.properties?.method?.enum ?? [];
-    expect(gameMethods).toContain('playtest.step_until');
-    expect(gameMethods).toContain('send_key');
-    const size = (t: any[]) => JSON.stringify(t).length;
+    const methods: string[] = tools.find((t: any) => t.name === 'game')?.inputSchema?.properties?.method?.enum ?? [];
+    const wantMethods = (SPEC.game as string[]).filter((e) => e.includes('.')).map((e) => e.slice(e.indexOf('.') + 1));
+    expect([...methods].sort()).toEqual([...new Set(wantMethods)].sort());
+  });
+
+  test('short texts name real parameters; no internal tags or cut actions in the schemas', async () => {
     const fullTools = await full.listTools();
-    console.info(`[profile] schemas: full ${fullTools.length} tools ${size(fullTools)} B → stalopxa ${tools.length} tools ${size(tools)} B`);
-    expect(size(tools)).toBeLessThan(size(fullTools) * 0.6);
+    for (const [tool, text] of Object.entries(PROFILE_TEXT.stalopxa)) {
+      const props = fullTools.find((t: any) => t.name === tool)?.inputSchema?.properties ?? {};
+      for (const k of Object.keys(text.props)) expect(props, `${tool}.${k}`).toHaveProperty(k);
+    }
+    const tools = await lab.listTools();
+    const text = JSON.stringify(tools) + (lab.client.getInstructions() ?? '');
+    expect(text.match(/\b(?:P\d-\d+|CMP-\d+|20\d\d-\d\d-\d\d)\b/g) ?? []).toEqual([]);
+    // distinctive names only (plain words like assert/step/diff are also qa step types or methods)
+    const cutActions = Object.keys(CUT).filter((e) => e.split('.').length === 2).map((e) => e.split('.')[1]).filter((a) => a.includes('_'));
+    for (const a of cutActions) expect(text, a).not.toMatch(new RegExp(`\\b${a}\\b`));
   });
 
-  test('a cut tool is refused', async () => {
-    const r = await lab.call('docs', { action: 'search', query: 'Node' });
-    expect(isFailure(r), r.raw).toBe(true);
-    expect(r.raw).toMatch(/PROFILE_EXCLUDED|not part of|Unknown tool/);
+  test('every cut tool, action and method is refused', async () => {
+    for (const entry of Object.keys(CUT)) {
+      const [tool, action, ...rest] = entry.split('.');
+      const method = rest.join('.');
+      const args: Record<string, unknown> = { action: action ?? 'get_log' };
+      if (method) args.method = method;
+      const r = await lab.call(tool, args);
+      expect(isFailure(r), `${entry}: ${r.raw}`).toBe(true);
+      expect(r.raw, entry).toMatch(/PROFILE_EXCLUDED/);
+    }
   });
 
-  test('a cut method is refused', async () => {
-    const r = await lab.call('game', { action: 'game_query', method: 'get_scene_stats', params: {} });
-    expect(isFailure(r), r.raw).toBe(true);
-    expect(r.raw).toMatch(/PROFILE_EXCLUDED/);
-  });
-
-  test('a cut action is refused', async () => {
-    const r = await lab.call('scene', { action: 'query_scene_tree', scene_path: 'res://scenes/ui/GameSelect.tscn' });
-    expect(isFailure(r), r.raw).toBe(true);
-    expect(r.raw).toMatch(/PROFILE_EXCLUDED/);
+  test('schemas + server instructions fit the budget', async () => {
+    const tools = await lab.listTools();
+    const fullTools = await full.listTools();
+    const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
+    const instr = (m: Mcp) => Buffer.byteLength(m.client.getInstructions() ?? '');
+    const schemas = size(tools);
+    const total = schemas + instr(lab);
+    console.info(`[profile] full: ${fullTools.length} tools, schemas ${size(fullTools)} B, instructions ${instr(full)} B`);
+    console.info(`[profile] stalopxa: ${tools.length} tools, ${tools.reduce((n: number, t: any) => n + Math.max(1, actions([t], t.name).length), 0)} actions, schemas ${schemas} B, instructions ${instr(lab)} B, total ${total} B`);
+    expect(total).toBeLessThanOrEqual(BUDGET_BYTES);
   });
 });
+
+/** Budget for stalopxa schemas + instructions: measured, then set a little above. */
+const BUDGET_BYTES = 23_000; // measured 21 746 B (schemas 20 878 + instructions 868) on 2026-11-22

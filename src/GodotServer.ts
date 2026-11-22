@@ -12,6 +12,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 import { join } from 'path';
 import { z } from 'zod';
 import { readInstructions } from './core/instructions.js';
+import { PROFILE_INSTRUCTIONS } from './core/profile-text.js';
 import { registerBridgePushHandler, setBridgeProjectDir } from './tools/game-bridge.js';
 import {
   listResources as listMcpResources,
@@ -159,7 +160,8 @@ export class GodotServer {
             },
           },
         },
-        instructions: readInstructions(),
+        // a per-tool profile carries its own short instructions (only about the tools it keeps)
+        instructions: PROFILE_INSTRUCTIONS[String(options.mode)] ?? readInstructions(),
         // P1-4 (SEP-2549): 为 cacheable result 提供 ttlMs/cacheScope 提示。
         // ⚠️ era-gated:SDK v2 的 fillCacheFields 只在 modern-era(2026-07-28+)encodeResult 跑。
         // enhanced 当前默认 supportedProtocolVersions 仅 legacy era,故 cacheHints 当前对客户端是 no-op

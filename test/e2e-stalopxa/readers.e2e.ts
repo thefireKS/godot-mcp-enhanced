@@ -179,6 +179,28 @@ root.free()`) as number;
     expect(cellsArr.length, r.raw.slice(0, 400)).toBe(truth);
   });
 
+  test('tilemap_copy returns the region\'s cells as a pattern, matching the engine', async () => {
+    const r = await mcp.call('tilemap', { action: 'tilemap_copy', scene_path: TRACK, node_path: 'Ground', source_region: { x: 0, y: 0, w: 20, h: 20 } });
+    expect(isFailure(r), r.raw).toBe(false);
+    const truth = godotEval(`var root = (load("${TRACK}") as PackedScene).instantiate()
+var l: TileMapLayer = root.get_node("Ground")
+var out := []
+for c in l.get_used_cells():
+\tif c.x >= 0 and c.x < 20 and c.y >= 0 and c.y < 20:
+\t\tvar a := l.get_cell_atlas_coords(c)
+\t\tout.append([c.x, c.y, l.get_cell_source_id(c), a.x, a.y])
+out.sort()
+emit(out)
+root.free()`) as number[][];
+    const data = r.json?.data ?? r.json;
+    const cells: any[] = data?.pattern?.cells ?? data?.cells ?? data?.result?.pattern?.cells ?? [];
+    const got = cells.map((c) => [c.coords[0], c.coords[1], c.source_id, c.atlas_coords[0], c.atlas_coords[1]])
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    expect(truth.length).toBeGreaterThan(0);
+    // pattern coords are relative to the region origin (0,0 here)
+    expect(got, r.raw.slice(0, 400)).toEqual(truth.sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+  });
+
   test('analysis runs on a game script', async () => {
     const r = await mcp.call('analysis', { action: 'impact_check', script_path: 'res://scripts/track/FinishLine.gd' });
     expect(isFailure(r), r.raw).toBe(false);

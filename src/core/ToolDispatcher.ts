@@ -36,6 +36,7 @@ import {
 } from './tool-registry.js';
 import { validateArgs } from './args-validator.js';
 import { PROFILE_TOOLS, profileActions, profileMethods, profileMethodSummary } from './profile-tools.js';
+import { PROFILE_TEXT, applyProfileText } from './profile-text.js';
 import { isPathInAllowedRoots, parseGodotConfig } from '../helpers.js';
 import { opsErrorResult, COMMON_ERROR_CODES } from './shared/errors.js';
 import { classifyError, newTraceId, InternalError } from './tool-errors.js';
@@ -229,7 +230,10 @@ export class ToolDispatcher {
         allTools = allTools.filter(t => profileTools.has(t.name));
         const profile = String(this.options.mode);
         if (PROFILE_TOOLS[profile]) {
-          allTools = allTools.map(t => trimToolToActions(t, profileActions(profile, t.name), profileMethodSummary(profile, t.name)));
+          allTools = allTools.map(t => applyProfileText(
+            trimToolToActions(t, profileActions(profile, t.name), profileMethodSummary(profile, t.name)),
+            PROFILE_TEXT[profile]?.[t.name],
+          ));
         }
         log('PROFILE mode (%s): %d tools available', this.options.mode, allTools.length);
       } else {

@@ -4,7 +4,7 @@
  * take_screenshot path (test 10), qa run (test 7).
  * The main scene is GameSelect (Cards/{Haste,Cartridge}, Footer/{Settings,Quit}).
  */
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LAB, Mcp, isFailure, labDirt, resetProbe, restoreLab, clearProbe, PROBE_DIR } from './harness.js';
 
@@ -86,35 +86,11 @@ describe('bridge session', () => {
     }
   });
 
-  test('get_performance / get_viewport_info describe the running game', async () => {
+  test('get_performance describes the running game', async () => {
     const p = await bridge('get_performance');
     expect(isFailure(p), p.raw).toBe(false);
     expect(p.json?.fps, p.raw).toBeGreaterThan(0);
     expect(p.json?.node_count, p.raw).toBeGreaterThan(10);
-    const v = await bridge('get_viewport_info');
-    expect(isFailure(v), v.raw).toBe(false);
-    // project.godot: display/window/size/viewport_width=320, viewport_height=180 (stretch canvas_items)
-    expect(v.json?.size, v.raw).toEqual({ x: 320, y: 180 });
-  });
-
-  test('runtime_assert perf: a reachable baseline passes, an impossible one fails', async () => {
-    const ok = await mcp.call('runtime_assert', { action: 'perf', baseline: { fps: 1 } });
-    expect(ok.raw, ok.raw).toMatch(/"passed"\s*:\s*true/);
-    const bad = await mcp.call('runtime_assert', { action: 'perf', baseline: { fps: 100000 } });
-    expect(bad.raw, bad.raw).toMatch(/"passed"\s*:\s*false/);
-    const roomy = await mcp.call('runtime_assert', { action: 'perf', baseline: { node_count: 100000, frame_time: 10 } });
-    expect(roomy.raw, roomy.raw).toMatch(/"passed"\s*:\s*true/);
-    const tight = await mcp.call('runtime_assert', { action: 'perf', baseline: { node_count: 1 } });
-    expect(tight.raw, tight.raw).toMatch(/"passed"\s*:\s*false/);
-  });
-
-  test('runtime_assert screenshot_diff: the screen matches a shot just taken, not another image', async () => {
-    const shot = await bridge('take_screenshot', { path: 'res://_mcp_probe/ref.png' });
-    expect(isFailure(shot), shot.raw).toBe(false);
-    const same = await mcp.call('runtime_assert', { action: 'screenshot_diff', reference: 'res://_mcp_probe/ref.png', max_diff_ratio: 0.05 });
-    expect(same.raw, same.raw).toMatch(/"passed"\s*:\s*true/);
-    const other = await mcp.call('runtime_assert', { action: 'screenshot_diff', reference: 'res://icon_haste.png' });
-    expect(other.raw, other.raw).toMatch(/"passed"\s*:\s*false/);
   });
 
   test('get_debug_output has the running game output', async () => {
@@ -293,122 +269,54 @@ describe('bridge session', () => {
     expect(r.raw).not.toMatch(/FAILED|ERROR/);
   });
 
-  const sleep2 = (ms: number) => new Promise((res) => setTimeout(res, ms));
-  /** Lines the probe autoload printed for input it received, from the game's output. */
-  async function probeLines(): Promise<string[]> {
-    const r = await mcp.call('runtime', { action: 'get_debug_output' });
-    return r.raw.split(/\\n|\n/).filter((l) => l.includes('PROBE '));
-  }
+  const PROBE_AUTOLOAD = 'InputProbe="*res://_mcp_probe/input_probe.gd"';
 
-  test('install_override adds a probe autoload; send_* inputs reach the game', async () => {
-    const probe = join(PROBE_DIR, 'input_probe.gd');
-    writeFileSync(probe, [
+  test('send_text and send_input_sequence reach the game (seen by a probe autoload)', async () => {
+    writeFileSync(join(PROBE_DIR, 'input_probe.gd'), [
       'extends Node', '',
       'func _input(e: InputEvent) -> void:',
       '\tif e is InputEventKey and e.pressed:',
       '\t\tprint("PROBE key %s %s" % [OS.get_keycode_string(e.keycode), char(e.unicode) if e.unicode > 0 else ""])',
       '\telif e is InputEventMouseButton and e.pressed:',
       '\t\tprint("PROBE click %d %d" % [int(e.position.x), int(e.position.y)])',
-      '\telif e is InputEventMouseMotion:',
-      '\t\tprint("PROBE move %d %d" % [int(e.position.x), int(e.position.y)])',
       '\telif e is InputEventScreenTouch and e.pressed:',
       '\t\tprint("PROBE touch %d %d" % [int(e.position.x), int(e.position.y)])',
       '\telif e is InputEventScreenDrag:',
       '\t\tprint("PROBE drag %d %d" % [int(e.position.x), int(e.position.y)])', '',
     ].join('\n'));
-    const i = await mcp.call('game', { action: 'install_override', source_script_path: probe });
-    expect(isFailure(i), i.raw).toBe(false);
-    expect(readFileSync(join(LAB, 'project.godot'), 'utf8')).toMatch(/input_probe/);
+    // the probe goes in as a plain autoload line (restored with project.godot after the run)
+    const pg = join(LAB, 'project.godot');
+    writeFileSync(pg, readFileSync(pg, 'utf8').replace(/^\[autoload\]\n/m, `[autoload]\n\n${PROBE_AUTOLOAD}\n`));
     const r = await mcp.call('runtime', { action: 'run_project', wait_for_bridge: true, bridge_timeout: 60 });
     expect(isFailure(r), r.raw).toBe(false);
-    const send = (method: string, params: Record<string, unknown>) => mcp.call('game', { action: 'game_input', method, params });
-    for (const [m, p] of [
-      ['send_key', { key: 'X', pressed: true }], ['send_key', { key: 'X', pressed: false }],
-      ['send_mouse_click', { x: 21, y: 22, button: 'left', pressed: true }], ['send_mouse_click', { x: 21, y: 22, button: 'left', pressed: false }],
-      ['send_mouse_move', { x: 31, y: 32 }],
-      ['send_text', { text: 'ok' }],
-      ['send_touch', { x: 41, y: 42, pressed: true, index: 0 }], ['send_touch', { x: 41, y: 42, pressed: false, index: 0 }],
-      ['send_drag', { x: 51, y: 52, index: 0, relative: { x: 1, y: 0 } }],
-    ] as [string, Record<string, unknown>][]) {
-      const res = await send(m, p);
-      expect(isFailure(res), `${m}: ${res.raw}`).toBe(false);
-    }
-    await sleep2(500);
-    const lines = (await probeLines()).join('\n');
-    expect(lines, lines).toMatch(/PROBE key X/);
+    const t = await mcp.call('game', { action: 'game_input', method: 'send_text', params: { text: 'ok' } });
+    expect(isFailure(t), t.raw).toBe(false);
+    const seq = await mcp.call('game', { action: 'game_input', method: 'send_input_sequence', params: {
+      timeline: [
+        { at_frame: 1, type: 'key', key: 'X', pressed: true }, { at_frame: 2, type: 'key', key: 'X', pressed: false },
+        { at_frame: 3, type: 'mouse_click', x: 21, y: 22, button: 'left', pressed: true },
+        { at_frame: 4, type: 'mouse_click', x: 21, y: 22, button: 'left', pressed: false },
+        { at_frame: 5, type: 'touch', x: 41, y: 42, pressed: true, index: 0 },
+        { at_frame: 6, type: 'touch', x: 41, y: 42, pressed: false, index: 0 },
+        { at_frame: 7, type: 'drag', x: 51, y: 52, index: 0, relative: [1, 0] },
+      ], settle_frames: 2 } }, 60_000);
+    expect(isFailure(seq), seq.raw).toBe(false);
+    await new Promise((res) => setTimeout(res, 500));
+    const out = (await mcp.call('runtime', { action: 'get_debug_output' })).raw;
+    const lines = out.split(/\\n|\n/).filter((l) => l.includes('PROBE ')).join('\n');
+    expect(lines, lines).toMatch(/PROBE key \S* o[\s\S]*PROBE key \S* k/);
+    expect(lines).toMatch(/PROBE key X/);
     expect(lines).toMatch(/PROBE click 21 22/);
-    expect(lines).toMatch(/PROBE move 31 32/);
-    expect(lines).toMatch(/PROBE key \S* o[\s\S]*PROBE key \S* k/);
     expect(lines).toMatch(/PROBE touch 41 42/);
     expect(lines).toMatch(/PROBE drag 51 52/);
   });
 
-  test('record_start/stop/save/load/play: recorded input replays into the game', async () => {
-    const st = await mcp.call('runtime', { action: 'record_start' });
-    expect(isFailure(st), st.raw).toBe(false);
-    await mcp.call('game', { action: 'game_input', method: 'send_key', params: { key: 'Y', pressed: true } });
-    await mcp.call('game', { action: 'game_input', method: 'send_key', params: { key: 'Y', pressed: false } });
-    await mcp.call('game', { action: 'game_input', method: 'send_mouse_click', params: { x: 61, y: 62, button: 'left', pressed: true } });
-    await sleep2(300);
-    const stop = await mcp.call('runtime', { action: 'record_stop' });
-    expect(isFailure(stop), stop.raw).toBe(false);
-    // the bridge answers the recording itself ({version, duration_ms, events})
-    const eventsJson: string = stop.json?.events_json ?? stop.json?.data?.events_json ?? JSON.stringify(stop.json);
-    const events = JSON.parse(eventsJson).events as any[];
-    expect(events.some((e) => e.type === 'key'), eventsJson).toBe(true);
-    expect(events.some((e) => e.type === 'mouse_click' && e.position?.[0] === 61), eventsJson).toBe(true);
-    const sv = await mcp.call('runtime', { action: 'record_save', file_name: 'recording_stalopxa.json', events_json: eventsJson });
-    expect(isFailure(sv), sv.raw).toBe(false);
-    const saved: string = sv.json?.data?.saved?.file_name ?? sv.json?.saved?.file_name;
-    const file = join(LAB, 'recordings', saved);
-    try {
-      expect(JSON.parse(readFileSync(file, 'utf8')).events).toEqual(events);
-      const ld = await mcp.call('runtime', { action: 'record_load', file_name: saved });
-      expect(isFailure(ld), ld.raw).toBe(false);
-      expect(ld.json?.data?.recording?.events, ld.raw.slice(0, 600)).toEqual(events);
-    } finally {
-      rmSync(join(LAB, 'recordings'), { recursive: true, force: true });
-    }
-    const before = (await probeLines()).filter((l) => l.includes('PROBE click 61 62')).length;
-    const pl = await mcp.call('runtime', { action: 'record_play', events_json: eventsJson, speed: 1.0 }, 60_000);
-    expect(isFailure(pl), pl.raw).toBe(false);
-    await sleep2(500);
-    expect((await probeLines()).filter((l) => l.includes('PROBE click 61 62')).length).toBeGreaterThan(before);
-  });
-
-  test('stop the probed game; uninstall_override removes the autoload', async () => {
+  test('stop the probed game; the probe autoload goes away', async () => {
     const s = await mcp.call('runtime', { action: 'stop_project' });
     expect(isFailure(s), s.raw).toBe(false);
-    const u = await mcp.call('game', { action: 'uninstall_override', source_script_path: join(PROBE_DIR, 'input_probe.gd') });
-    expect(isFailure(u), u.raw).toBe(false);
-    expect(readFileSync(join(LAB, 'project.godot'), 'utf8')).not.toMatch(/input_probe/);
-  });
-
-  test('qa async run: status, report, diff, cancel', async () => {
-    const spec = (name: string, steps: unknown[]) => ({ name, options: { bridge_timeout_s: 60, suite_budget_ms: 120000 }, steps });
-    const a = await mcp.call('qa', { action: 'run', mode: 'sync', spec: spec('stalopxa-a', [{ type: 'wait', method: 'wait_for_node', params: { path: '/root/GameSelect' } }]) }, 300_000);
-    expect(a.raw).toMatch(/PASSED/);
-    const b = await mcp.call('qa', { action: 'run', mode: 'sync', spec: spec('stalopxa-a', [{ type: 'wait', method: 'wait_for_node', params: { path: '/root/GameSelect' } }]) }, 300_000);
-    expect(b.raw).toMatch(/PASSED/);
-    const rep = await mcp.call('qa', { action: 'report', report_path: 'latest' });
-    expect(isFailure(rep), rep.raw).toBe(false);
-    expect(rep.raw).toContain('stalopxa-a');
-    const d = await mcp.call('qa', { action: 'diff' });
-    expect(isFailure(d), d.raw).toBe(false);
-    expect(d.json?.data?.verdict, d.raw).toBe('NO_STATUS_CHANGE');
-    const run = await mcp.call('qa', { action: 'run', mode: 'async', spec: spec('stalopxa-long', [{ type: 'sleep', ms: 10000 }, { type: 'sleep', ms: 10000 }]) });
-    const runId: string = run.json?.data?.run_id ?? run.json?.run_id;
-    expect(runId, run.raw).toBeTruthy();
-    const st = await mcp.call('qa', { action: 'status', run_id: runId });
-    expect(st.raw).toContain(runId);
-    const c = await mcp.call('qa', { action: 'cancel', run_id: runId });
-    expect(isFailure(c), c.raw).toBe(false);
-    let state = '';
-    for (let i = 0; i < 60 && !/cancel/i.test(state); i++) {
-      await sleep2(1000);
-      state = (await mcp.call('qa', { action: 'status', run_id: runId })).raw;
-    }
-    expect(state, state).toMatch(/cancel/i);
+    const pg = join(LAB, 'project.godot');
+    writeFileSync(pg, readFileSync(pg, 'utf8').replace(`${PROBE_AUTOLOAD}\n`, ''));
+    expect(readFileSync(pg, 'utf8')).not.toContain('InputProbe');
   });
 
   test('uninstall removes the bridge', async () => {
