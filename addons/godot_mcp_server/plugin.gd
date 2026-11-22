@@ -19,7 +19,24 @@ static func is_one_shot_run() -> bool:
 	for arg in OS.get_cmdline_args():
 		if arg in ONE_SHOT_FLAGS:
 			return true
+	# Godot rewrites some flags before scripts see them (`--import` shows up as just "--editor"
+	# in get_cmdline_args), so also read the process's real command line.
+	var line := _process_command_line()
+	for flag in ONE_SHOT_FLAGS:
+		if (" " + line + " ").contains(" " + flag + " "):
+			return true
 	return false
+
+
+static func _process_command_line() -> String:
+	var out: Array = []
+	var pid := str(OS.get_process_id())
+	if OS.get_name() == "Windows":
+		OS.execute("powershell", PackedStringArray(["-NoProfile", "-Command",
+			"(Get-CimInstance Win32_Process -Filter \"ProcessId=%s\").CommandLine" % pid]), out)
+	else:
+		OS.execute("ps", PackedStringArray(["-o", "args=", "-p", pid]), out)
+	return " ".join(out).strip_edges()
 
 
 func _enter_tree() -> void:

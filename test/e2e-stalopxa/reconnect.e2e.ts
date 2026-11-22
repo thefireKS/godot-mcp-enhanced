@@ -3,9 +3,9 @@
  * writes a new auth key; after reconnect the server must drive the new editor.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LAB, Mcp, godotPath, isFailure, killEditorOnPort, startEditor, waitPortClosed } from './harness.js';
+import { EDITOR_PORT, LAB, Mcp, godotPath, isFailure, killEditorOnPort, startEditor, waitPortClosed } from './harness.js';
 
 const mcp = new Mcp();
 beforeAll(async () => { await mcp.start(); });
@@ -32,15 +32,51 @@ test('after an editor restart, reconnect drives the new editor', async () => {
   expect(path).toBe('res://scenes/track/StartLine.tscn');
 });
 
-test('a CLI run on the project (godot --headless --import) leaves the editor link alone', async () => {
+/** tools/check.sh's import step, verbatim (run in the project directory). */
+function checkShImport(): { status: number | null; log: string } {
+  mkdirSync(join(LAB, '.godot', 'check'), { recursive: true });
+  const r = spawnSync('/bin/sh', ['-c', `perl -e 'alarm 300; exec @ARGV' "${godotPath()}" --headless --import --path . </dev/null >.godot/check/import.log 2>&1`], { cwd: LAB, encoding: 'utf8' });
+  return { status: r.status, log: readFileSync(join(LAB, '.godot', 'check', 'import.log'), 'utf8') };
+}
+
+function portOwner(): string {
+  return spawnSync('lsof', ['-nP', `-iTCP:${EDITOR_PORT}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).stdout.trim();
+}
+
+test('check.sh\'s import with the editor open: the plugin stays off, key and port untouched', async () => {
   const keyFile = join(LAB, '.godot', 'mcp_editor.key');
   const key = readFileSync(keyFile, 'utf8');
-  const r = spawnSync('perl', ['-e', 'alarm 300; exec @ARGV', godotPath(), '--headless', '--import', '--path', LAB], { encoding: 'utf8' });
+  const owner = portOwner();
+  expect(owner).not.toBe('');
+  const r = checkShImport();
   expect(r.status).toBe(0);
-  expect(existsSync(keyFile), 'the CLI run deleted the editor key').toBe(true);
+  // a one-shot run must not start the MCP server at all (no port grab, no key, no cleanup noise)
+  expect(r.log.match(/^\[MCP\].*$/gm) ?? [], r.log.slice(-1500)).toEqual([]);
+  expect(r.log).not.toMatch(/Pinned port .* occupied|data\.tree" is null/);
+  expect(existsSync(keyFile), 'the import deleted the editor key').toBe(true);
   expect(readFileSync(keyFile, 'utf8')).toBe(key);
+  expect(portOwner()).toBe(owner);
   const fresh = new Mcp();
-  await fresh.start(); // a new session must still reach the editor
+  await fresh.start(); // a new session still reaches the editor
   expect((await fresh.call('godot_get_context', {})).json?.data?.connections?.editor?.connected).toBe(true);
   await fresh.stop();
+});
+
+test('import while the editor is not listening (port free) still leaves its key alone', async () => {
+  // the editor dies without cleanup (SIGKILL): its key stays, the port is free — the state an
+  // editor is in while its plugin reloads after an addon update
+  const keyFile = join(LAB, '.godot', 'mcp_editor.key');
+  for (const pid of portOwner().split('\n').filter(Boolean)) process.kill(Number(pid), 'SIGKILL');
+  await waitPortClosed();
+  const key = readFileSync(keyFile, 'utf8');
+  try {
+    const r = checkShImport();
+    expect(r.status).toBe(0);
+    expect(r.log.match(/^\[MCP\].*$/gm) ?? [], r.log.slice(-1500)).toEqual([]);
+    expect(existsSync(keyFile), 'the import deleted the key').toBe(true);
+    expect(readFileSync(keyFile, 'utf8')).toBe(key);
+    expect(portOwner(), 'the import kept the port').toBe('');
+  } finally {
+    await startEditor(); // the rest of the run needs an editor
+  }
 });
