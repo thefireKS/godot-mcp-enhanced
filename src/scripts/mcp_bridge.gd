@@ -205,7 +205,7 @@ const ALLOWED_METHODS := [
 	"get_parent", "has_method", "is_class", "get_instance_id",
 	"get_meta", "has_meta", "has_signal", "get_signal_list", "get_signal_connection_list",
 	"get_incoming_connections", "get_index", "get_groups", "is_in_group",
-	"is_inside_tree", "is_part_of_edited_scene", "get_owner",
+	"is_inside_tree", "is_part_of_edited_scene", "get_owner", "can_process",
 ]
 
 # P1-6 (2026-07-06 RCE 审查): EXTRA_METHODS 危险方法黑名单 — 即使 env GODOT_MCP_BRIDGE_EXTRA_METHODS
@@ -1257,6 +1257,14 @@ func _handle_message(raw: String, pid: int) -> String:
 	match method:
 		"ping":
 			result = _cmd_ping()
+		"runtime.stop_window":
+			# 仅供启动该实例的父进程在 macOS 正常关闭窗口。未列入工具方法集。
+			var stop_id := OS.get_environment("GODOT_MCP_BRIDGE_STOP_ID")
+			if stop_id.is_empty() or params.get("stop_id") != stop_id:
+				error = {"code": -1, "message": "Window belongs to a different launch"}
+			else:
+				get_tree().quit()
+				result = {"success": true}
 		"get_tree":
 			result = _cmd_get_tree(params)
 		"get_scene_stats":
@@ -1749,9 +1757,14 @@ func _cmd_get_node_properties(params: Dictionary) -> Variant:
 		return {"error": {"code": -1, "message": "Node not found: %s" % path}}
 	if player_mode and not _observable_in_player(node):
 		return {"error": {"code": -1, "message": "Node not found: %s" % path}}
+	var wanted: Array = params.get("properties", []) if params.get("properties") is Array else []
 	var props: Dictionary = {}
 	for prop in node.get_property_list():
+		if int(prop.get("usage", 0)) & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP):
+			continue
 		var name: String = prop["name"]
+		if not wanted.is_empty() and not wanted.has(name):
+			continue
 		if name.begins_with("_") or name.begins_with("theme_override") or name in BLOCKED_PROPERTIES:
 			continue
 		var val: Variant = node.get(name)
@@ -1767,7 +1780,15 @@ func _cmd_get_node_properties(params: Dictionary) -> Variant:
 		props[name] = val
 	if player_mode:
 		_project_dict(node, props)
-	return {"properties": props, "node": path}
+	# 只对投影后的结果检查缺项，不区分受保护字段和不存在的字段。
+	var result := {"properties": props, "node": path}
+	var missing: Array = []
+	for key in wanted:
+		if key is String and not props.has(key):
+			missing.append(key)
+	if not missing.is_empty():
+		result["missing"] = missing
+	return result
 
 
 func _cmd_get_node_layout(params: Dictionary) -> Variant:
@@ -2932,14 +2953,13 @@ func _cmd_send_text(params: Dictionary) -> Variant:
 	if text.length() > 1000:
 		return {"error": {"code": -1, "message": "Text too long: %d chars (max 1000)" % text.length()}}
 	for ch in text:
-		var event := InputEventKey.new()
-		event.unicode = ch.unicode_at(0)
-		# 反馈批次D (2026-09-17): device=0 对称收口(同 _cmd_send_key)
-		event.device = 0
-		event.pressed = true
-		Input.parse_input_event(event)
-		event.pressed = false
-		Input.parse_input_event(event)
+		# 输入事件可排队，按下和释放不能复用同一对象。
+		for pressed in [true, false]:
+			var event := InputEventKey.new()
+			event.unicode = ch.unicode_at(0)
+			event.device = 0
+			event.pressed = pressed
+			Input.parse_input_event(event)
 	return {"success": true, "characters": text.length()}
 
 
@@ -2996,16 +3016,33 @@ func _cmd_wait_for_property(params: Dictionary) -> Variant:
 
 func _cmd_take_screenshot(params: Dictionary) -> Variant:
 	var path: String = str(params.get("path", "user://mcp_screenshot.png"))
-	# Normalize and check traversal
-	var clean_path: String = path.replace("\\", "/").uri_decode()
-	if not clean_path.begins_with("user://"):
-		return {"error": {"code": -1, "message": "Screenshot path must start with user://"}}
-	# Check each segment for traversal
-	# 审查 L-2: "user://" 是 7 字符,原 substr(8) 首段永丢首字符("user://foo/x" → 段 ["oo","x"])。
-	# 实测无逃逸路径(.. 段仍拒 + 引擎 user 目录沙箱兜底),但本检查是 TS 豁免后唯一段级防线,顺手修正。
-	for segment in clean_path.substr(7).split("/"):
-		if segment == ".." or segment == ".":
+	# 绝对路径必须属于项目或用户目录，逐级拒绝软链接和目录跳转。
+	var clean_path := path.uri_decode().replace("\\", "/")
+	if not clean_path.begins_with("user://") and not clean_path.begins_with("res://"):
+		if not clean_path.is_absolute_path():
+			return {"error": {"code": -1, "message": "Expected a PNG in user:// or res://"}}
+		clean_path = ProjectSettings.localize_path(clean_path)
+	if not clean_path.begins_with("user://") and not clean_path.begins_with("res://"):
+		return {"error": {"code": -1, "message": "Screenshot path must be inside user:// or res://"}}
+	if not clean_path.to_lower().ends_with(".png"):
+		return {"error": {"code": -1, "message": "Screenshot path must end with .png"}}
+	var scheme := "user://" if clean_path.begins_with("user://") else "res://"
+	var folder := DirAccess.open(scheme)
+	var parts := clean_path.substr(scheme.length()).split("/")
+	for part in parts:
+		if part.is_empty() or part == ".." or part == "." or part.contains(":"):
 			return {"error": {"code": -1, "message": "Screenshot path contains directory traversal"}}
+	for idx in parts.size():
+		var part := parts[idx]
+		if folder == null or folder.is_link(part):
+			return {"error": {"code": -1, "message": "Unsafe screenshot path"}}
+		if idx < parts.size() - 1:
+			if not folder.dir_exists(part) and folder.make_dir(part) != OK:
+				return {"error": {"code": -2, "message": "Could not create screenshot directory"}}
+			if folder.change_dir(part) != OK:
+				return {"error": {"code": -2, "message": "Could not open screenshot directory"}}
+	if DisplayServer.get_name() == "headless":
+		return {"error": {"code": -3, "message": "A rendered viewport is required. Run the project with headless=false."}}
 	var viewport := get_viewport()
 	if viewport == null:
 		return {"error": {"code": -3, "message": "No active viewport available for screenshot"}}
@@ -3657,7 +3694,7 @@ func _cmd_find_ui_elements(params: Dictionary) -> Variant:
 			var ctrl: Control = node as Control
 			if player_mode and not _observable_in_player(ctrl):
 				return false
-			if visible_only and not ctrl.visible:
+			if visible_only and not ctrl.is_visible_in_tree():
 				return false
 			if pattern != "":
 				var text_to_match := ""
@@ -3719,7 +3756,7 @@ func _cmd_click_button(params: Dictionary) -> Variant:
 				if btn.disabled:
 					continue  # I-02: skip disabled buttons
 				var btn_text := str(btn.get("text")) if btn.get("text") != null else ""
-				if btn_text == text and btn.visible:
+				if btn_text == text and btn.is_visible_in_tree():
 					target = btn
 					break
 		if target == null:

@@ -2,6 +2,7 @@ import type { Tool, Server } from "@modelcontextprotocol/server";
 
 // src/core/tool-registry.ts
 import type { ToolResult, ToolContext } from '../types.js';
+import { PROFILE_TOOLS } from './profile-tools.js';
 import { getLogger } from './logger.js';
 
 // ─── Tool metadata ──────────────────────────────────────────────────────────
@@ -247,6 +248,7 @@ export const SESSION_START_TOOLS: ReadonlySet<string> = new Set(['godot_get_cont
 
 /** Resolve a profile name (or comma-separated group list) to a Set of tool names. */
 export function resolveProfile(profile: string): Set<string> {
+  if (Object.hasOwn(PROFILE_TOOLS, profile)) return new Set(Object.keys(PROFILE_TOOLS[profile]!));
   // Check if it's a known profile name
   const profileGroups = PROFILES[profile];
   if (profileGroups) {

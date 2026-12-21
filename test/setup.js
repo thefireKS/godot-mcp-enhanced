@@ -12,9 +12,11 @@ process.env.GODOT_MCP_WEB_GUI = '0';
 // 2A (2026-09-19 安全加固批2): 审计外置副本目录重定向到临时目录——appendAuditLine 双写
 // 外置副本后,所有走真实审计的测试(audit-log/ToolDispatcher middleware/files-api 等)若不
 // 隔离会写真实 ~/.godot-mcp/audit/。os.tmpdir() 下 mkdtemp 由本 setup 创建,测试进程内共享。
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+// macOS exposes /var via a symlink. Use one spelling for fixtures, cwd and resolved paths.
+if (process.platform === 'darwin') process.env.TMPDIR = realpathSync(tmpdir());
 process.env.GODOT_MCP_AUDIT_EXTERNAL_DIR = join(
   mkdtempSync(join(tmpdir(), 'mcp-audit-ext-')), 'audit',
 );

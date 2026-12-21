@@ -135,11 +135,29 @@ export function getMachineMemorySnapshot(opts?: { force?: boolean }): MachineMem
   return snap;
 }
 
+// macOS keeps reclaimable pages in use. A count of completely unused pages
+// alone can put a healthy Mac in hard pressure for the whole session.
+export function parseDarwinAvailableBytes(output: string, total: number): number | undefined {
+  const match = /^System-wide memory free percentage:\s*(\d{1,3})%\s*$/m.exec(output);
+  if (!match || Number(match[1]) > 100) return undefined;
+  return Math.floor(total * Number(match[1]) / 100);
+}
+
+function availablePhysicalBytes(total: number): number {
+  if (process.platform === 'darwin') {
+    const result = spawnSync('/usr/bin/memory_pressure', ['-Q'], {
+      encoding: 'utf8', timeout: 1000, env: { LC_ALL: 'C' },
+    });
+    if (result.status === 0) return parseDarwinAvailableBytes(result.stdout, total) ?? freemem();
+  }
+  return freemem();
+}
+
 function sampleMachineMemory(): MachineMemorySnapshot {
   const totalPhysBytes = totalmem();
   if (process.platform !== 'win32') {
     return {
-      freePhysBytes: freemem(), totalPhysBytes,
+      freePhysBytes: availablePhysicalBytes(totalPhysBytes), totalPhysBytes,
       commitAvailBytes: null, commitTotalBytes: null,
       godotProcCount: 0, sampledAt: Date.now(),
       degraded: 'non-windows',

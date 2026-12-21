@@ -50,8 +50,18 @@ describe('parseAutoloadNames', () => {
   it('缓存命中', () => {
     writeFileSync(join(TMP, 'project.godot'), '[autoload]\nX="*res://x.gd"', 'utf-8');
     const first = parseAutoloadNames(TMP);
-    rmSync(join(TMP, 'project.godot'));
-    expect(parseAutoloadNames(TMP)).toEqual(first);
+    expect(first).toEqual(['X']);
+    expect(parseAutoloadNames(TMP)).toBe(first);
+  });
+
+  it('配置被原地修改或删除时不返回旧名称', () => {
+    const file = join(TMP, 'project.godot');
+    writeFileSync(file, '[autoload]\nX="*res://x.gd"');
+    expect(parseAutoloadNames(TMP)).toEqual(['X']);
+    writeFileSync(file, '[autoload]\nPlayer="*res://player.gd"');
+    expect(parseAutoloadNames(TMP)).toEqual(['Player']);
+    rmSync(file);
+    expect(parseAutoloadNames(TMP)).toEqual([]);
   });
 });
 

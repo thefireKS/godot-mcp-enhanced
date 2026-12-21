@@ -104,3 +104,5 @@ test-output/
 # 批 D (2026-10-26): tool-audit 审计套件复用 gdscript-check fixture——qa auto_install_bridge 拷贝件同款运行时产物
 test/fixtures/gdscript-check/mcp_bridge.gd
 test/fixtures/gdscript-check/mcp_bridge.gd.uid
+
+/test/e2e-stalopxa/.*.log

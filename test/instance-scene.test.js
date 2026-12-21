@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { join } from 'path';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { mockSuccessResult } from './helpers/mock-results.js';
 
@@ -198,9 +198,33 @@ describe('instance_scene / set_instance_property persistence (A3)', () => {
     expect(mockExecuteGdscript).toHaveBeenCalledTimes(1);
     const code = mockExecuteGdscript.mock.calls[0][0].code;
     expect(code).toContain('_inst.owner');
+    expect(code).toContain('GEN_EDIT_STATE_MAIN');
+    expect(code).toContain('GEN_EDIT_STATE_INSTANCE');
+    expect(code).not.toContain('DirAccess.remove_absolute');
     expect(code).toContain('PackedScene');
     expect(code).toMatch(/\.pack\(/);
     expect(code).toContain('ResourceSaver.save');
+  });
+
+  it('保存中断只清理本次生成的临时文件，保留原文件和其他请求的临时文件', async () => {
+    const target = join(proj, 'main.tscn');
+    const other = target + '.tmp.another.tscn';
+    writeFileSync(target, 'original');
+    writeFileSync(other, 'other');
+    let tmp;
+    mockExecuteGdscript.mockImplementationOnce(async ({ code }) => {
+      const suffix = code.match(/"(\.tmp\.[a-f0-9-]+\.)"/)[1];
+      tmp = target + suffix + 'tscn';
+      writeFileSync(tmp, 'partial');
+      throw new Error('test interruption');
+    });
+    await expect(scene.handleTool('scene', {
+      project_path: proj, action: 'instance_scene', scene_path: 'res://main.tscn',
+      instance_path: 'res://enemy.tscn',
+    }, makeCtx())).rejects.toThrow('test interruption');
+    expect(existsSync(tmp)).toBe(false);
+    expect(readFileSync(target, 'utf8')).toBe('original');
+    expect(readFileSync(other, 'utf8')).toBe('other');
   });
 
   // T2b (debt-cleanup-20260818): parentNodePath 消费点(_mcp_get_scene_node/错误消息)为纯

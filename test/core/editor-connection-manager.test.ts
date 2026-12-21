@@ -54,6 +54,7 @@ vi.mock('../../src/core/EditorConnection.js', () => ({
 }));
 
 vi.mock('../../src/core/editor-auth.js', () => ({
+  readEditorSecret: () => null, // reconnects keep the secret the test gave
   waitForEditorSecret: vi.fn(async () => 'mock-secret'),
 }));
 

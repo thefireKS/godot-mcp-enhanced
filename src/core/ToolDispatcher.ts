@@ -38,6 +38,8 @@ import {
   skipProjectPath,
   tryLegacyMapping,
 } from './tool-registry.js';
+import { PROFILE_TOOLS, profileActions, profileMethods, profileMethodSummary } from './profile-tools.js';
+import { PROFILE_TEXT, applyProfileText } from './profile-text.js';
 import { validateArgs } from './args-validator.js';
 import { isPathInAllowedRoots, describeAllowedRoots } from './path-utils.js';
 import { validateRoutedPathParams } from './routed-path-params.js';
@@ -55,8 +57,60 @@ import type { AgentContextManager } from './agent-context.js';
 import { createProgressEmitter, withToolDeadline, type ProgressEmitter, type ProgressToken } from './progress.js';
 import { markInflight, clearInflight } from './inflight.js';
 
+/** Plugin answer: the write's scene_path is not the scene open in the editor (command_helpers.gd). */
+const SCENE_NOT_EDITED = -32011;
+
+/**
+ * Tools the server answers itself, never forwarded to the editor plugin: with the editor down
+ * they must still work (manage_tools reconnect is how the link comes back).
+ */
+const SERVER_LOCAL_TOOLS = new Set(['manage_tools', 'godot_get_context']);
+
+/**
+ * A tool's schema reduced to the given actions: the action enum, and every property whose
+ * description is scoped only to dropped actions ("ui_create_control/ui_set_layout: …").
+ */
+export function trimToolToActions(
+  tool: Tool,
+  allowed: ReadonlySet<string> | null,
+  methods: { methods: string[]; text: string } | null = null,
+): Tool {
+  if (!allowed) return tool;
+  const props = (tool.inputSchema as { properties?: Record<string, { enum?: string[]; description?: string }> }).properties;
+  const all = props?.action?.enum;
+  if (!props || !Array.isArray(all)) return tool;
+  const known = new Set(all);
+  const dropped = all.filter(a => !allowed.has(a));
+  if (dropped.length === 0 && !methods) return tool;
+  const outProps: Record<string, unknown> = {};
+  for (const [key, prop] of Object.entries(props)) {
+    if (key === 'action') {
+      outProps.action = { ...prop, enum: all.filter(a => allowed.has(a)) };
+      continue;
+    }
+    if (key === 'method' && methods) {
+      // the long per-method text gives way to the methods the profile keeps
+      outProps.method = { type: 'string', enum: methods.methods, description: `Method of the action — ${methods.text}` };
+      continue;
+    }
+    const scope = /^([A-Za-z0-9_]+(?:\s*[/,]\s*[A-Za-z0-9_]+)*)\s*:/.exec(prop?.description ?? '')?.[1];
+    const scoped = scope ? scope.split(/\s*[/,]\s*/) : [];
+    if (scoped.length > 0 && scoped.every(a => known.has(a)) && !scoped.some(a => allowed.has(a))) continue;
+    outProps[key] = prop;
+  }
+  const required = (tool.inputSchema as { required?: string[] }).required;
+  return {
+    ...tool,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: outProps,
+      ...(required ? { required: required.filter(r => r in outProps) } : {}),
+    } as Tool['inputSchema'],
+  };
+}
+
 /** Known profile names for IDE autocomplete. Unknown strings fall through to resolveProfile(). */
-type KnownProfile = 'full' | 'basic' | 'lite' | 'minimal' | 'bridge_dev' | '3d_dev';
+type KnownProfile = 'full' | 'basic' | 'lite' | 'minimal' | 'bridge_dev' | '3d_dev' | 'stalopxa';
 
 /**
  * 工具调用全局 deadline 兜底(2026-09-20 可靠性批任务①)。默认 3600000ms(1h)对齐
@@ -218,6 +272,13 @@ export class ToolDispatcher {
       const profileTools = resolveProfile(this.options.mode);
       if (profileTools.size > 0) {
         allTools = allTools.filter(t => profileTools.has(t.name));
+        const profile = String(this.options.mode);
+        if (Object.hasOwn(PROFILE_TOOLS, profile)) {
+          allTools = allTools.map(t => applyProfileText(
+            trimToolToActions(t, profileActions(profile, t.name), profileMethodSummary(profile, t.name)),
+            PROFILE_TEXT[profile]?.[t.name],
+          ));
+        }
         log('PROFILE mode (%s): %d tools available', this.options.mode, allTools.length);
       } else {
         // R2 slim-profile-silent-full-fallback: 未知/拼写错 profile 解析空集时 fail-closed 回退 minimal(非 full),
@@ -259,6 +320,10 @@ export class ToolDispatcher {
       log('normalizeArgs error:', name, msg);
       return opsErrorResult('TOOL_ERROR', `Argument normalization failed: ${msg}`);
     }
+
+    // A per-tool profile (PROFILE_TOOLS) leaves tools and actions out entirely: refuse them.
+    const profileRefusal = this._profileRefusal(name, args);
+    if (profileRefusal) return profileRefusal;
 
     // 从 _meta 中提取 agent 身份标识
     // 注意：agentId / agent_id 是对未文档化客户端行为的假设——MCP 规范未定义
@@ -1136,10 +1201,15 @@ export class ToolDispatcher {
      *  同一调用的 tool_start/tool_end 日志行与响应 _meta.trace_id 同源可 grep。 */
     traceId?: string,
   ): Promise<ToolResult> {
-    if (currentMode === 'editor' && currentExecutor) {
+    if (currentMode === 'editor' && currentExecutor && !SERVER_LOCAL_TOOLS.has(toolName)) {
       const logger = getLogger();
       const callId = logger.toolStart(toolName, args, this._toolLogProject(args), traceId);
       const editorResult = await currentExecutor.execute(toolName, args);
+      // A different scene must go through the file writer and its open-tab guard.
+      if (toolName === 'scene' && editorResult.isError === true && this._editorErrorCode(editorResult) === SCENE_NOT_EDITED) {
+        logger.toolEnd(callId, toolName, Date.now() - startTime, 'scene_not_edited_file_edit');
+        return this.attachFallbackWarning(await this.dispatchTool(toolName, args, startTime, findGodotOverride, progressEmitter, taskAugmented, traceId));
+      }
       // isError 前置:只在 editor 报错时才检测 -32601,避免 plugin 成功响应顶层带数字 code
       // 被误判 unknown method 触发静默降级(见 ToolDispatcher.test「isError guard」负面用例)。
       if (editorResult.isError === true && this._isUnknownMethod(editorResult)) {
@@ -1225,19 +1295,41 @@ export class ToolDispatcher {
     return opsErrorResult('HANDLER_NULL', `Tool "${effectiveToolName}" registered but handler returned null`);
   }
 
-  /** P1-1 (2026-07-06 review): 检测 editor 返回是否 -32601 Unknown method
-   * (command_handler 不认此 method — TS (tool,action) 工具转发后常见)。 */
+  /** Error result when the active per-tool profile leaves this tool or action out. */
+  private _profileRefusal(name: string, args: Record<string, unknown>): HandlerResult | null {
+    const profile = String(this.options.mode);
+    const spec = PROFILE_TOOLS[profile];
+    if (!spec || !Object.hasOwn(PROFILE_TOOLS, profile)) return null;
+    if (!Object.hasOwn(spec, name)) {
+      return opsErrorResult('PROFILE_EXCLUDED', `Tool "${name}" is not part of the "${profile}" profile (GODOT_MCP_PROFILE).`);
+    }
+    const allowed = profileActions(profile, name);
+    const action = args.action;
+    if (allowed && typeof action === 'string' && !allowed.has(action)) {
+      return opsErrorResult('PROFILE_EXCLUDED', `Action "${name}.${action}" is not part of the "${profile}" profile. Available: ${[...allowed].join(', ')}.`);
+    }
+    const methods = typeof action === 'string' ? profileMethods(profile, name, action) : null;
+    if (methods && !methods.has(String(args.method))) {
+      return opsErrorResult('PROFILE_EXCLUDED', `Method "${name}.${String(action)} ${String(args.method)}" is not part of the "${profile}" profile. Available: ${[...methods].join(', ')}.`);
+    }
+    return null;
+  }
+
   private _isUnknownMethod(result: ToolResult): boolean {
+    return this._editorErrorCode(result) === -32601;
+  }
+
+  /** JSON-RPC error code of an editor error result (nested {error:{code}} or flat {code}). */
+  private _editorErrorCode(result: ToolResult): number | undefined {
     for (const block of result.content ?? []) {
       if (block.type !== 'text' || typeof block.text !== 'string') continue;
       try {
         const parsed = JSON.parse(block.text) as { error?: { code?: number }; code?: number };
-        // 认嵌套 {error:{code}} 与平铺 {error,code}（后者是 EditorToolExecutor I-12
-        // 对 WS error 的结构化拍平形态，见 EditorToolExecutor.ts catch 分支）。
-        if (parsed.error?.code === -32601 || parsed.code === -32601) return true;
+        const code = parsed.error?.code ?? parsed.code;
+        if (typeof code === 'number') return code;
       } catch { /* not JSON */ }
     }
-    return false;
+    return undefined;
   }
 
   /**
@@ -1255,9 +1347,12 @@ export class ToolDispatcher {
       const result = await this.editorExecutor.execute(method, { path });
       const first = result.content?.[0];
       const text = first?.type === 'text' ? first.text : '{}';
-      const parsed = JSON.parse(text) as { error?: { code?: number; message?: string } };
-      if (parsed.error?.code === -32009) {
-        return { blocked: true, code: -32009, message: parsed.error.message };
+      // EditorToolExecutor flattens a plugin error to {error: message, code}; accept the nested form too
+      const parsed = JSON.parse(text) as { error?: string | { code?: number; message?: string }; code?: number };
+      const nested = typeof parsed.error === 'object' ? parsed.error : undefined;
+      const code = nested?.code ?? parsed.code;
+      if (code === -32009) {
+        return { blocked: true, code: -32009, message: nested?.message ?? (typeof parsed.error === 'string' ? parsed.error : undefined) };
       }
       return { blocked: false };
     } catch {

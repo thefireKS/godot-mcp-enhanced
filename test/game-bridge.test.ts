@@ -43,7 +43,7 @@ vi.mock('fs', () => ({
   readFileSync: mockRead,
   readdirSync: mockReaddir,
   writeFileSync: vi.fn(), copyFileSync: vi.fn(), unlinkSync: vi.fn(),
-  chmodSync: mockChmod, statSync: vi.fn(), lstatSync: mockLstat,
+  chmodSync: mockChmod, statSync: vi.fn(() => ({ mode: 0o600 })), lstatSync: mockLstat,
   renameSync: vi.fn(),
 }));
 vi.mock('child_process', async (importOriginal) => {

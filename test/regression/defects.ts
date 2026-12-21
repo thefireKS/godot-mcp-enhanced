@@ -643,9 +643,11 @@ export const FIXED_DEFECTS: DefectEntry[] = [
     // 致 run_project 跑 headless 游戏时 Bridge 不启动(game_query ping auth timeout)。注释假设"headless=--script 驱动"
     // 不成立——run_project 游戏 headless 需 Bridge。execute_gdscript --script 场景 listen() 失败安全跳过(warning+return)。
     // fix: 删 headless early return, _start_server() 无条件调用, headless 也起 Bridge。
-    // detect: _ready 不再含 headless early return（DisplayServer=="headless" 字样在 mcp_bridge.gd 消失）。
+    // 仅检查桥的启动路径。截图方法可以拒绝无渲染视口的请求。
     detect: () => {
-      return countMatchesInFile('src/scripts/mcp_bridge.gd', /DisplayServer\.get_name\(\)\s*==\s*"headless"/);
+      const ready = readSrc('src/scripts/mcp_bridge.gd').match(/func _ready\(\)[\s\S]*?(?=\nfunc )/)?.[0];
+      if (!ready || !/^\s*_start_server\(\)/m.test(ready)) return 1;
+      return /DisplayServer\.get_name\(\)\s*==\s*"headless"/.test(ready) ? 1 : 0;
     } },
   // ─── 2026-07-12 CRITICAL RCE 复合链修复（3 条联动）──────────────────────────
   // 零确认 RCE 复合链：search_and_replace 降级 read 绕确认令牌 → 写盘恶意 class_name +
@@ -688,12 +690,8 @@ export const FIXED_DEFECTS: DefectEntry[] = [
         /_is_headless_allowed\(base_type\)/.test(scriptBranch[0]);
       if (!hasWhitelist || !scriptUsesWhitelist) return 1;
       // 反向:确认裸 "Node" 不在白名单数组(防误加回 → extends Node 绕过复发)
-      const wlBlock = f.match(/const ALLOWED_HEADLESS_TYPES[\s\S]{0,1200}?\]/);
-      if (wlBlock) {
-        if (/^[\t ]*"Node",/m.test(wlBlock[0]) || /,\s*"Node"\s*,/.test(wlBlock[0])) {
-          return 1;
-        }
-      }
+      const wlBlock = f.match(/const ALLOWED_HEADLESS_TYPES:\s*Array\s*=\s*\[[^\]]*\]/);
+      if (!wlBlock || /"Node"/.test(wlBlock[0])) return 1;
       return 0;
     } },
   // ─── 2026-07-12 进程通信 P0：HealthMonitor 控制回路 ──────────────────────────

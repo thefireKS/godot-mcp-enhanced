@@ -12,7 +12,9 @@ const IS_WIN = process.platform === 'win32';
 const FAKE_APPDATA = IS_WIN
   ? join(FAKE_HOME, 'AppData', 'Roaming')
   : join(FAKE_HOME, '.local', 'share');
-const EXPECTED_DATA_DIR = IS_WIN
+const EXPECTED_DATA_DIR = process.platform === 'darwin'
+  ? join(FAKE_HOME, 'Library', 'Application Support', 'Godot')
+  : IS_WIN
   ? join(FAKE_APPDATA, 'Godot')
   : join(FAKE_APPDATA, 'godot');
 beforeAll(() => {

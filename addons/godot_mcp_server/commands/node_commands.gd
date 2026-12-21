@@ -10,6 +10,7 @@ const ALLOWED_NODE_TYPES: Array = [
 	"Area3D", "Marker3D", "PathFollow3D", "VisibleOnScreenNotifier3D",
 	"Node", "Node2D", "Sprite2D", "AnimatedSprite2D",
 	"CollisionShape2D", "Area2D", "RigidBody2D", "CharacterBody2D",
+	"TileMapLayer", "Marker2D", "StaticBody2D", "AnimatableBody2D", "CollisionPolygon2D", "Polygon2D", "Line2D", "Camera2D", "Path2D", "PathFollow2D", "RayCast2D",
 	"AudioStreamPlayer", "AudioStreamPlayer2D", "AudioStreamPlayer3D",
 	"AnimationPlayer", "AnimationTree", "Timer",
 ]
@@ -65,6 +66,9 @@ func handle_add_node(params: Dictionary, request_id: int) -> Dictionary:
 	var ei := _get_ei()
 	if ei == null: return {"error": {"code": -32000, "message": "EditorInterface not available"}}
 	var root = ei.get_edited_scene_root()
+	var mismatch := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not mismatch.is_empty():
+		return mismatch
 	if not root:
 		return {"error": {"code": -32003, "message": "No scene loaded"}}
 
@@ -133,6 +137,9 @@ func handle_remove_node(params: Dictionary, request_id: int) -> Dictionary:
 	if ei == null:
 		return {"error": {"code": -32000, "message": "EditorInterface not available"}}
 	var root = ei.get_edited_scene_root()
+	var mismatch := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not mismatch.is_empty():
+		return mismatch
 	if not root:
 		return {"error": {"code": -32003, "message": "No scene loaded"}}
 
@@ -185,6 +192,9 @@ func handle_edit_node(params: Dictionary, request_id: int) -> Dictionary:
 	if ei == null:
 		return {"error": {"code": -32000, "message": "EditorInterface not available"}}
 	var root = ei.get_edited_scene_root()
+	var mismatch := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not mismatch.is_empty():
+		return mismatch
 	if not root:
 		return {"error": {"code": -32003, "message": "No scene loaded"}}
 	var node_path: String = params.get("node_path", "")
@@ -238,6 +248,9 @@ func handle_batch_add_nodes(params: Dictionary, request_id: int) -> Dictionary:
 	if ei == null:
 		return {"error": {"code": -32000, "message": "EditorInterface not available"}}
 	var root = ei.get_edited_scene_root()
+	var mismatch := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not mismatch.is_empty():
+		return mismatch
 	if not root:
 		return {"error": {"code": -32003, "message": "No scene loaded"}}
 	var nodes: Array = params.get("nodes", [])

@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { expect } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { EditorConnection } from '../../src/core/EditorConnection.js';
@@ -9,12 +10,13 @@ describe('Editor mode integration', () => {
   let wss;
   let port;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     registerTools([
       { name: 'read_scene', readonly: true, long_running: false },
       { name: 'add_node', readonly: false, long_running: false },
     ]);
-    wss = new WebSocketServer({ port: 0 });
+    wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await once(wss, 'listening');
     port = wss.address().port;
   });
 

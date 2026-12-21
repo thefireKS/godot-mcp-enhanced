@@ -15,7 +15,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { handleTool, resetBridgeState, setBridgeProjectDir } from '../src/tools/game-bridge.js';
 import { requireProjectPath } from '../src/core/args-validation.js';
-import { _resetAutoloadCache } from '../src/gdscript-executor.js';
+import { _resetAutoloadCache, parseAutoloadNames } from '../src/gdscript-executor.js';
 import { asUnrestrictedPath } from './helpers/path-isolation.js';
 
 let tmpRoot: string;
@@ -88,6 +88,17 @@ describe('G-4: _doConnect autoload 预检去前缀匹配', () => {
 // ── G-5: install/uninstall 写入键去前缀 + 旧键迁移/双键清理 ─────────────────────
 describe('G-5: game_bridge_install/uninstall autoload 键名', () => {
   const ctx = () => ({ opsScript: join(scriptsDir, 'ops.gd'), projectDir } as never);
+
+  it('刷新已缓存的自动加载列表，安装和卸载后立即可见', async () => {
+    writeProjectGodot(['PlayerHUD="*res://hud.gd"']);
+    expect(parseAutoloadNames(projectDir)).toEqual(['PlayerHUD']);
+
+    await handleTool('game', { action: 'game_bridge_install', project_path: projectDir }, ctx());
+    expect(parseAutoloadNames(projectDir)).toEqual(['MCPBridge', 'PlayerHUD']);
+
+    await handleTool('game', { action: 'game_bridge_uninstall', project_path: projectDir }, ctx());
+    expect(parseAutoloadNames(projectDir)).toEqual(['PlayerHUD']);
+  });
 
   it('install 写入无前缀键 MCPBridge(autoload 段键名即节点名,不得带 autoload/ 前缀)', async () => {
     const r = await handleTool('game', { action: 'game_bridge_install', project_path: projectDir }, ctx());

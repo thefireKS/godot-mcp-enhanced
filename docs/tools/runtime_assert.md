@@ -31,7 +31,7 @@
 | `nodes` | array |  | scene_structure: 期望的节点列表 |
 | `text` | string |  | screen_text: 要查找的文本 |
 | `present` | boolean |  | screen_text: true=断言文本存在（默认），false=断言不存在 |
-| `baseline` | object |  | perf: 期望的性能基线（如 {"fps": 60}） |
+| `baseline` | object |  | perf: fps 为下限，其余指标为上限（如 {"fps": 60, "frame_time": 0.02}） |
 | `reference` | string |  | screenshot_diff: 参考截图路径（res://、项目相对或绝对路径；须在白名单内） |
 | `threshold` | number |  | screenshot_diff: 像素差异容忍阈值（0-1，默认 0.12）。per-pixel 归一化 RGB 距离严格大于此值才计为差异像素；值越小越严格 |
 | `max_diff_ratio` | number |  | screenshot_diff: 允许的差异像素占比上限（0-1，默认 0.05）。严格像素回归传 0；常规视觉回归建议以同布局好图对校准（本仓实测同布局好图对 ≈0.176，勿低于该量级） |

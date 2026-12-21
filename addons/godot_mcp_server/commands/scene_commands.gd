@@ -116,7 +116,9 @@ func handle_save_scene(params: Dictionary) -> Dictionary:
 	if ei == null:
 		return {"error": {"code": -32000, "message": "EditorInterface not available"}}
 	var root = ei.get_edited_scene_root()
-
+	var mismatch := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not mismatch.is_empty():
+		return mismatch
 	if root == null:
 		return {"error": {"code": -32003, "message": "No scene currently open"}}
 
@@ -139,7 +141,7 @@ func handle_save_scene(params: Dictionary) -> Dictionary:
 			if not offline_guard.is_empty():
 				return offline_guard
 
-	# 使用 EditorInterface 保存（保留 undo 历史）
+	# 另存为走编辑器；原位保存只写当前场景，避免顺带写出其他修改中的资源。
 	var err: int
 	var save_method: String
 	if root.scene_file_path.is_empty() or _normalize_project_path(root.scene_file_path) != normalized:
@@ -149,8 +151,14 @@ func handle_save_scene(params: Dictionary) -> Dictionary:
 		err = OK if FileAccess.file_exists(abs_path) else FAILED
 		save_method = "save_scene_as"
 	else:
-		err = ei.save_scene()
-		save_method = "save_scene"
+		var packed := PackedScene.new()
+		err = packed.pack(root)
+		if err == OK:
+			err = ResourceSaver.save(packed, normalized)
+		if err == OK:
+			# 刷新标签并清除当前场景的撤销历史。
+			ei.reload_scene_from_path(normalized)
+		save_method = "pack"
 
 	if err != OK:
 		# GD-R8 (2026-08-08): save_scene_as 是 void 调用只能靠 file_exists 推断,error_string(FAILED) 无信息。
@@ -178,13 +186,22 @@ func handle_instance_scene(params: Dictionary) -> Dictionary:
 	if scene_path == instance_path:
 		return {"error": {"code": -32004, "message": "CIRCULAR_REFERENCE"}}
 
+	var ei := _get_ei()
+	if ei == null:
+		return {"error": {"code": -32000, "message": "EditorInterface not available"}}
+	var root = ei.get_edited_scene_root()
+	var mismatch := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not mismatch.is_empty():
+		return mismatch
+	if root == null:
+		return {"error": {"code": -32003, "message": "No edited scene"}}
 	var instance_res = load(instance_path)
 	if instance_res == null:
 		return {"error": {"code": -32000, "message": "INSTANCE_LOAD_FAILED: " + instance_path}}
 	if not (instance_res is PackedScene):
 		return {"error": {"code": -32000, "message": "NOT_A_PACKED_SCENE: " + instance_path}}
 
-	var instance = instance_res.instantiate()
+	var instance = instance_res.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE)
 	if not node_name.is_empty():
 		instance.name = node_name
 
@@ -193,10 +210,11 @@ func handle_instance_scene(params: Dictionary) -> Dictionary:
 	# reference op 持有存活，undo/redo 周期内 remove_child 不清除节点属性（节点存活故 properties 不丢）。
 	# 已过 coerce_property_value 防类型 silent no-op。若未来节点生命周期变化（reference op
 	# 不再持有存活），需把 properties 改走 do_ops 对齐 add_node。
+	var failed: Array = []
 	for key in properties:
-		if key.begins_with("_"):
-			continue
 		if not key is String:
+			continue
+		if key.begins_with("_"):
 			continue
 		if ":" in key or "/" in key:
 			continue
@@ -206,15 +224,9 @@ func handle_instance_scene(params: Dictionary) -> Dictionary:
 		var r := CommandHelpers.coerce_property_value(instance, key, val)
 		if r["ok"]:
 			instance.set(key, r["value"])
+		else:
+			failed.append({"key": key, "error": String(r["error"])})
 
-	var ei := _get_ei()
-	if ei == null:
-		instance.queue_free()
-		return {"error": {"code": -32000, "message": "EditorInterface not available"}}
-	var root = ei.get_edited_scene_root()
-	if root == null:
-		instance.queue_free()
-		return {"error": {"code": -32003, "message": "No edited scene"}}
 	var parent = CommandHelpers.find_node(root, parent_path)
 	if parent == null:
 		parent = root
@@ -235,7 +247,7 @@ func handle_instance_scene(params: Dictionary) -> Dictionary:
 		parent.add_child(instance)
 		instance.owner = root
 
-	return {"result": {"node_name": str(instance.name), "instance_of": instance_path}}
+	return {"result": {"node_name": str(instance.name), "instance_of": instance_path, "failed": failed}}
 
 
 func handle_set_instance_property(params: Dictionary, request_id: int = 0) -> Dictionary:
@@ -250,6 +262,9 @@ func handle_set_instance_property(params: Dictionary, request_id: int = 0) -> Di
 	if ei == null:
 		return {"error": {"code": -32000, "message": "EditorInterface not available"}}
 	var root = ei.get_edited_scene_root()
+	var mismatch := CommandHelpers.scene_not_edited(root, String(params.get("scene_path", "")))
+	if not mismatch.is_empty():
+		return mismatch
 	if root == null:
 		return {"error": {"code": -32003, "message": "No edited scene"}}
 	var target = CommandHelpers.find_node(root, node_path)

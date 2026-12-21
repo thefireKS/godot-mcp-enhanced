@@ -18,7 +18,7 @@ import { EditorConnection } from './EditorConnection.js';
 import { EditorToolExecutor } from './EditorToolExecutor.js';
 import type { HealthMonitor } from './health-monitor.js';
 import { dynamicSchema } from './dynamic-schema.js';
-import { waitForEditorSecret } from './editor-auth.js';
+import { readEditorSecret, waitForEditorSecret } from './editor-auth.js';
 import { getLogger } from './logger.js';
 import { safeRealPath } from './path-utils.js';
 
@@ -179,6 +179,7 @@ export class EditorConnectionManager {
       port,
       reconnect: true,
       secret,
+      secretProvider: this.projectPath ? () => readEditorSecret(this.projectPath!) : undefined,
       maxReconnectAttempts: readPositiveIntEnv('GODOT_MCP_EDITOR_RECONNECT_ATTEMPTS', 20),
       reconnectInterval: readPositiveIntEnv('GODOT_MCP_EDITOR_RECONNECT_INTERVAL', 1000),
       maxReconnectInterval: readPositiveIntEnv('GODOT_MCP_EDITOR_RECONNECT_MAX_INTERVAL', 60000),

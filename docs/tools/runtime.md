@@ -35,6 +35,7 @@
 | `wait_for_bridge` | boolean |  | true 时 spawn 后轮询 bridge 就绪(默认 false,向后兼容) |
 | `profiling` | boolean |  | true 时 spawn 前绑 debugger 端口并传 --remote-debug(函数级 profiling 前置,之后用 profiler capture_functions 采样;仅 spawn 模式,attach/已运行会话无 debugger 通道) |
 | `bridge_timeout` | number |  | wait_for_bridge 轮询总预算(秒,默认 10) |
+| `headless` | boolean |  | run_project: 无窗口运行，macOS 自动运行默认开启。截图时传 false。preview 始终开窗，profiling 默认开窗。 |
 | `preview` | boolean |  | 预览模式:禁用自动停止,游戏窗口常驻,用户关窗即结束(AI 改完代码/场景后的人工视觉验证);默认不与 wait_for_bridge 组合(bridge 未就绪会终止游戏,见规则) |
 | `test_script` | string |  | 测试脚本或目录路径（默认 res://test/） |
 | `quit_flag` | enum: gquit | gexit |  | run_tests 的 GUT 退出标志。默认 gquit(GUT ≤9.5);GUT 9.6+ 移除 -gquit(报 Unknown arguments: -gquit)时切 gexit |

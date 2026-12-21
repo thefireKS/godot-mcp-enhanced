@@ -10,6 +10,7 @@ const files = {
   assetCommands: 'addons/godot_mcp_server/commands/asset/asset_commands.gd',
   uiTheme: 'src/tools/ui/ui-theme.ts',
   sceneCommit: 'src/tools/scene/scene-commit.ts',
+  sceneCommitTool: 'src/tools/scene/scene-commit-tool.ts',
   sceneInstance: 'src/tools/scene/scene-instance.ts',
   materialOps: 'src/tools/material-ops.ts',
 };
@@ -43,15 +44,27 @@ describe('B7 Task 3b: addons + TS 资源写原子化', () => {
       const src = readFileSync(f, 'utf8');
       expect(src, f).toMatch(/\.tmp\./);               // tmp 派生扩展名
       expect(src, f).toMatch(/rename_absolute/);       // 原子提交
-      expect(src, f).toMatch(/remove_absolute/);       // 失败清 tmp
+      if (f === files.sceneCommit || f === files.sceneInstance) {
+        // 场景写入由 TS 清理唯一临时文件，生成代码不允许调用沙箱禁止的删除 API。
+        expect(src, f).not.toContain('DirAccess.remove_absolute');
+        const caller = f === files.sceneCommit ? readFileSync(files.sceneCommitTool, 'utf8') : src;
+        expect(caller, f).toMatch(/finally[^{}]*[({][^}]*cleanSceneTemps\(/);
+      } else {
+        expect(src, f).toMatch(/remove_absolute/);
+      }
     }
   });
 
-  it('TS 生成片段含 FileAccess.file_exists write-before-clean（T3a 教训3）', () => {
-    // T3a 最终实现 _save_atomic 含「写前清同路径旧 tmp」，TS 5 处内联块也加这行
+  it('不会复用旧临时文件，固定临时路径写前清理，场景每次分配独立名称', () => {
     for (const f of [files.uiTheme, files.sceneCommit, files.sceneInstance, files.materialOps]) {
       const src = readFileSync(f, 'utf8');
-      expect(src, f).toMatch(/FileAccess\.file_exists/); // 静态 file_exists
+      if (f === files.sceneCommit || f === files.sceneInstance) {
+        const caller = f === files.sceneCommit ? readFileSync(files.sceneCommitTool, 'utf8') : src;
+        expect(caller, f).toMatch(/const (?:tempId|id) = randomUUID\(\)/);
+        expect(src, f).toMatch(/\.tmp\.\$\{(?:tempId|id)\}\./);
+      } else {
+        expect(src, f).toMatch(/FileAccess\.file_exists/);
+      }
       expect(src, f).not.toMatch(/\bDirAccess\.file_exists\s*\(/); // 禁用调用形式
     }
   });

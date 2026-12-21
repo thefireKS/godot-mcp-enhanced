@@ -124,6 +124,8 @@ import type { ToolContext } from '../../src/types.js';
 const TMP_ROOT = mkdtempSync(join(tmpdir(), 'mg-funnels-'));
 const TMP_PROJECT = join(TMP_ROOT, 'proj');
 const GODOT_BIN = join(TMP_ROOT, 'godot-fake.exe');
+mkdirSync(join(TMP_PROJECT, 'addons', 'gut'), { recursive: true });
+writeFileSync(join(TMP_PROJECT, 'addons', 'gut', 'gut_cmdln.gd'), 'extends SceneTree\n');
 mkdirSync(join(TMP_PROJECT, 'test'), { recursive: true });
 writeFileSync(join(TMP_PROJECT, 'project.godot'), '; fake project\n', 'utf-8');
 writeFileSync(join(TMP_PROJECT, 'test', 'a_test.gd'), 'extends GutTest\n', 'utf-8');
@@ -243,13 +245,31 @@ describe('② run_project 漏斗(game_window)', () => {
   it('拒:acquireLease(game_window) 返回 denial → 不 spawn,返回 MEMGUARD 错误', async () => {
     memguard.acquireLease.mockImplementation(() => makeDenial('MEMGUARD_INSTANCE_CAP'));
     const r = await runtimeHandleTool('runtime', {
-      action: 'run_project', project_path: TMP_PROJECT,
+      action: 'run_project', project_path: TMP_PROJECT, headless: false,
     }, makeCtx());
     expect(r).not.toBeNull();
     expect((r as { isError?: boolean }).isError).toBe(true);
     expect(textOf(r!)).toContain('MEMGUARD_INSTANCE_CAP');
     expect(memguard.acquireLease).toHaveBeenCalledWith('game_window', TMP_PROJECT);
     expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ headless: true }, 'headless'],
+    [{ headless: false }, 'game_window'],
+    [{ headless: true, preview: true }, 'game_window'],
+    [{}, process.platform === 'darwin' ? 'headless' : 'game_window'],
+  ] as const)('按实际启动参数申请内存，关闭归还租约 %j', async (options, kind) => {
+    const proc = fakeProc(4202);
+    spawnMock.mockImplementation(() => proc);
+    await runtimeHandleTool('runtime', {
+      action: 'run_project', project_path: TMP_PROJECT, ...options,
+    }, makeCtx());
+    expect(memguard.acquireLease).toHaveBeenCalledWith(kind, TMP_PROJECT);
+    expect(spawnMock.mock.calls[0]![1]).toEqual(kind === 'headless'
+      ? ['--path', TMP_PROJECT, '--headless'] : ['--path', TMP_PROJECT]);
+    proc.emit('close', 0);
+    expect(memguard.releaseLease).toHaveBeenCalledWith(OK_LEASE_ID);
   });
 
   it('过态:bindLeasePid + 成功前缀 Running project at,close 后 releaseLease', async () => {

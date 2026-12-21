@@ -76,9 +76,7 @@ function stripComments(src: string): string {
 
 describe('SEC-P2-2: GD 侧 secret 写 symlink 预检(源码级契约)', () => {
   describe('editor 侧 websocket_server.gd', () => {
-    // editor 侧 secret 写逻辑内联在 _generate_and_write_secret(非独立函数),
-    // 抽取整个方法体断言。
-    const funcBody = extractFunc(EDITOR_SRC, '_generate_and_write_secret');
+    const funcBody = extractFunc(EDITOR_SRC, '_write_secret_file');
     const clean = stripComments(funcBody);
 
     // 等长校验(strip 实现变化时失败,防下标映射错位)

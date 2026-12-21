@@ -1,7 +1,7 @@
 import { expect, describe, it, beforeEach, afterEach, afterAll } from 'vitest';
 import { resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { realpathSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 
 import { validatePath, resolveWithinRoot, normalizeUserProjectPath, isPathInAllowedRoots, allowOutsideProjectPaths } from '../src/core/path-utils.js';
 import { ensureDir } from '../src/core/fs-atomic.js';
@@ -26,7 +26,7 @@ describe('validatePath', () => {
 });
 
 describe('resolveWithinRoot', () => {
-  const root = resolve('/tmp/test-project');
+  const root = resolve(realpathSync(tmpdir()), 'test-project');
 
   it('resolves a simple relative path within root', () => {
     const result = resolveWithinRoot(root, 'scripts/player.gd');

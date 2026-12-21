@@ -209,6 +209,16 @@ describe('scene commit editor-scene-save 守卫 + 保存失败假成功（批 F,
     expect(text).toContain('"error_count": 1');
   });
 
+  it('执行器没有给出 COMMIT_RESULT 时返回错误并保留还原点', async () => {
+    mockExecuteGdscript.mockResolvedValue(execResult('script stopped before save'));
+    const result = await handleTool('scene', commitArgs(), ctx);
+    expect(result.isError).toBe(true);
+    const reply = JSON.parse(result.content[0].text);
+    expect(reply.success).toBe(false);
+    expect(reply.raw_output).toBe('script stopped before save');
+    expect(reply.restore_point.id).toBeTruthy();
+  });
+
   it('F-2 回归: 保存成功（saved:true）→ 不置 isError', async () => {
     mockExecuteGdscript.mockResolvedValue(execResult('COMMIT_RESULT: {"success":true,"saved":true,"results":[]}'));
 

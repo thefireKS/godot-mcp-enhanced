@@ -24,6 +24,31 @@ static func get_edited_scene_root(plugin: EditorPlugin = null) -> Node:
 	return null
 
 
+## 写入目标不是当前场景时，ToolDispatcher 改用磁盘路径并检查其他打开的标签。
+const SCENE_NOT_EDITED := -32011
+
+
+## 编辑器内部调用省略路径时，默认操作当前场景。
+static func scene_not_edited(root: Node, scene_path: String) -> Dictionary:
+	if scene_path.strip_edges().is_empty():
+		return {}
+	var want := to_res_path(scene_path)
+	var have := to_res_path(root.scene_file_path) if root != null else ""
+	if want == have:
+		return {}
+	return {"error": {"code": SCENE_NOT_EDITED, "message": "Scene %s is not the scene open in the editor (%s); it is edited on disk instead" % [want, have]}}
+
+
+## 将绝对、项目相对与资源路径归一到 res://。
+static func to_res_path(p: String) -> String:
+	var s := p.strip_edges().replace("\\", "/")
+	if s.is_empty() or s.begins_with("res://"):
+		return s.simplify_path()
+	if s.is_absolute_path():
+		return ProjectSettings.localize_path(s).simplify_path()
+	return ("res://" + s.trim_prefix("./")).simplify_path()
+
+
 ## Find a node by path relative to root.
 ## Strips leading "root/" prefix and leading slashes.
 static func find_node(root: Node, path: String) -> Node:
@@ -117,8 +142,18 @@ static func parse_vec3(v: Variant) -> Vector3:
 ## 短数组行为随此对齐两副本:分量缺失返 null(旧透传原 Array → set no-op 假成功)。
 ## DUPLICATE: 数学类型真转换三副本之一(editor 源版)——副本 headless: src/scripts/godot_operations.gd _coerce_math_value,副本 bridge: src/scripts/mcp_bridge.gd _coerce_math_value;三副本**有意差异**(按 prop_type 分派 vs typeof(current),见 godot_operations.gd:87 注释),改任一处须评估同步另两处。
 static func coerce_value_for_property(obj: Object, prop_name: String, val: Variant) -> Variant:
+	var current: Variant = obj.get(prop_name)
+	var target := typeof(current)
+	if target in [TYPE_VECTOR2, TYPE_VECTOR2I, TYPE_VECTOR3, TYPE_VECTOR3I, TYPE_VECTOR4, TYPE_COLOR, TYPE_PLANE, TYPE_QUATERNION]:
+		# 字典分量和数学字面量都经过 _comp_white，不反序列化任意对象。
+		if val is Dictionary:
+			var keys := ["r", "g", "b", "a"] if target == TYPE_COLOR and val.has("r") else ["x", "y", "z", "w"]
+			val = [val.get(keys[0]), val.get(keys[1]), val.get(keys[2]), val.get(keys[3])]
+		elif val is String:
+			var prefix := type_string(target) + "("
+			if val.begins_with(prefix) and val.ends_with(")"):
+				val = Array(val.trim_prefix(prefix).trim_suffix(")").split(","))
 	if val is Array:
-		var current = obj.get(prop_name)
 		if current != null:
 			var a: Array = val
 			match typeof(current):
@@ -187,10 +222,12 @@ static func coerce_value_for_property(obj: Object, prop_name: String, val: Varia
 ## H-1(2026-09-17 审查): Array 分量类型白名单——仅 int/float/合法数字串放行,其余返 null。
 ## Keep in sync(三副本分量白名单): src/scripts/godot_operations.gd _math_comp(headless)+
 ## src/scripts/mcp_bridge.gd _math_comp(bridge)——本文件是 editor 异构形态的第三副本
-## (coerce_value_for_property 按 typeof(current) 分派,只收 Array 输入)。
+## (coerce_value_for_property 按 typeof(current) 分派，分量统一转为数组)。
 static func _comp_white(a: Array, index: int) -> Variant:
 	if index < a.size():
 		var out: Variant = a[index]
+		if out is String:
+			out = out.strip_edges()
 		if out is int or out is float or (out is String and String(out).is_valid_float()):
 			return out
 	return null
@@ -219,6 +256,23 @@ static func int_guarded(v: Variant, fallback: int) -> int:
 	if v is String and String(v).is_valid_int():
 		return int(v)
 	return fallback
+
+
+static func _assignable(v: Variant, t: int) -> bool:
+	var vt := typeof(v)
+	if vt == t or t == TYPE_NIL:
+		return true
+	var nums := [TYPE_INT, TYPE_FLOAT]
+	if t in nums and vt in nums:
+		return true
+	var strs := [TYPE_STRING, TYPE_STRING_NAME, TYPE_NODE_PATH]
+	if t in strs and vt in strs:
+		return true
+	if t >= TYPE_PACKED_BYTE_ARRAY and vt == TYPE_ARRAY:
+		return true
+	if t == TYPE_ARRAY and vt >= TYPE_PACKED_BYTE_ARRAY:
+		return true
+	return false
 
 
 ## C12: 查属性的 PROPERTY_USAGE_* flag（via get_property_list）。
@@ -303,13 +357,15 @@ static func coerce_property_value(obj: Object, prop: String, val: Variant) -> Di
 			return {"ok": false, "value": null, "error": "Property %s expects Resource, got plain String '%s' (use res:// path)" % [prop, val]}
 		# val 非 String → 透传（JSON 无法表达 Resource 实例，交 Godot set 处理，与 headless 一致）
 	else:
-		# 非 TYPE_OBJECT：Array 走数学类型 coerce（Vector2/3/Color...），非 Array 透传
+		# 数学类型支持数组、字典和分量形式的字面量。
 		coerced = coerce_value_for_property(obj, prop, val)
 		# H-1 fix round 1: 毒/缺分量 → null(守卫拒绝,仅 Array 输入可能),报可读错误——
 		# 文案对齐 headless _set_property_with_coerce 的 cannot coerce(三副本行为对齐,
 		# 不再中断兜底/透传原 Array → undo do_op set 静默 no-op 假成功)
 		if coerced == null and val is Array:
 			return {"ok": false, "value": null, "error": "Property %s: cannot coerce %s (missing/null/blocked component)" % [prop, val]}
+		if not _assignable(coerced, prop_type):
+			return {"ok": false, "value": null, "error": "Cannot convert %s to %s for %s" % [JSON.stringify(val), type_string(prop_type), prop]}
 	return {"ok": true, "value": coerced, "error": ""}
 
 

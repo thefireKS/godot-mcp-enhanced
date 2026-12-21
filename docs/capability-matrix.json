@@ -2245,7 +2245,7 @@
           },
           "params": {
             "type": "object",
-            "description": "方法参数(形状签名,细节见规则文档)。find_nodes{pattern?,type?,group?,limit?,root?,near_node?,max_distance?,observation_profile?}(near_node 近邻细节见规则);get_node_properties{path,observation_profile?};get_node_layout{path,observation_profile?};dump_layout_tree{path?,max_depth?,visible_only?};get_font_report{path?,max_depth?};get_errors{since_seq?,clear?};set_node_property{path,property,value};call_method{path,method,args}(白名单+GDA_CALLABLE+预检-10 见规则);send_key{key,pressed};send_mouse_click{x,y,button,pressed};send_mouse_move{x,y,button_mask?};send_text{text};send_touch{x,y,pressed,index};send_drag{x,y,index,relative,speed};send_input_sequence{timeline[{at_frame(1-600),type,...}],settle_frames?(0-600),wall_budget_ms?(1000-50000)};wait_for_node{path};wait_for_property{path,property,value};playtest.seed{seed};fixed_delta{hz};step{frames};step_until{conditions[{path,property,op,value}],max_frames?(1-600),wall_budget_ms?(1000-50000,默认30000)};network set{latency_ms,loss_pct,jitter_ms};custom 由游戏方定义。"
+            "description": "参数：find_nodes{pattern?,type?,group?,limit?,root?,near_node?,max_distance?,observation_profile?}(near_node 近邻细节见规则);get_node_properties{path,observation_profile?}(可选 properties:string[]);get_node_layout{path,observation_profile?};dump_layout_tree{path?,max_depth?,visible_only?};get_font_report{path?,max_depth?};get_errors{since_seq?,clear?};set_node_property{path,property,value};call_method{path,method,args}(白名单+GDA_CALLABLE+预检-10 见规则);send_key{key,pressed};send_mouse_click{x,y,button,pressed};send_mouse_move{x,y,button_mask?};send_text{text};send_touch{x,y,pressed,index};send_drag{x,y,index,relative,speed};send_input_sequence{timeline[{at_frame(1-600),type,...}],settle_frames?(0-600),wall_budget_ms?(1000-50000)};wait_for_node{path};wait_for_property{path,property,value};playtest.seed{seed};fixed_delta{hz};step{frames};step_until{conditions[{path,property,op,value}],max_frames?(1-600),wall_budget_ms?(1000-50000,默认30000)};network set{latency_ms,loss_pct,jitter_ms};custom 由游戏方定义。"
           },
           "timeout": {
             "type": "number",
@@ -2445,8 +2445,8 @@
       },
       "size": {
         "descBytes": 339,
-        "schemaBytes": 8166,
-        "totalBytes": 8505
+        "schemaBytes": 8152,
+        "totalBytes": 8491
       },
       "annotations": {
         "readOnlyHint": false,
@@ -4388,6 +4388,10 @@
             "default": 10,
             "description": "wait_for_bridge 轮询总预算(秒,默认 10)"
           },
+          "headless": {
+            "type": "boolean",
+            "description": "run_project: 无窗口运行，macOS 自动运行默认开启。截图时传 false。preview 始终开窗，profiling 默认开窗。"
+          },
           "preview": {
             "type": "boolean",
             "default": false,
@@ -4446,6 +4450,7 @@
         "wait_for_bridge",
         "profiling",
         "bridge_timeout",
+        "headless",
         "preview",
         "test_script",
         "quit_flag",
@@ -4489,8 +4494,8 @@
       },
       "size": {
         "descBytes": 330,
-        "schemaBytes": 3406,
-        "totalBytes": 3736
+        "schemaBytes": 3586,
+        "totalBytes": 3916
       },
       "annotations": {
         "readOnlyHint": false,
@@ -4562,7 +4567,7 @@
           },
           "baseline": {
             "type": "object",
-            "description": "perf: 期望的性能基线（如 {\"fps\": 60}）"
+            "description": "perf: fps 为下限，其余指标为上限（如 {\"fps\": 60, \"frame_time\": 0.02}）"
           },
           "reference": {
             "type": "string",
@@ -4630,8 +4635,8 @@
       },
       "size": {
         "descBytes": 207,
-        "schemaBytes": 1993,
-        "totalBytes": 2200
+        "schemaBytes": 2031,
+        "totalBytes": 2238
       },
       "annotations": {
         "readOnlyHint": true,
@@ -6879,7 +6884,7 @@
     {
       "name": "uid",
       "group": "resources",
-      "description": "文件 UID 管理(Godot 4.4+)。scan: 扫描缺 .uid 资源与孤儿 .uid。get: 查文件 UID(批量)。set: 写 .uid(指定 uid/generate 单文件/fix_missing 批量修复)。check_refs: 检测 uid:// 悬空引用(仅对照项目 .uid 集合;uid 悬空但 ext_resource 另有 path fallback 的引用引擎可正常加载,计入 dangling 属诊断提示,非断链)。运行时操作，仅影响当前执行上下文。如需持久化，请编辑 .tscn 文件。",
+      "description": "文件 UID 管理(Godot 4.4+)。scan: 扫描缺 .uid 资源与孤儿 .uid。get: 查文件 UID(批量)。set: 写 .uid(指定 uid/generate 单文件/fix_missing 批量修复)。check_refs: 检测 uid:// 悬空引用(对照 .uid、.tscn/.tres 文件头和 .import;uid 悬空但 ext_resource 另有 path fallback 的引用引擎可正常加载,计入 dangling 属诊断提示,非断链)。运行时操作，仅影响当前执行上下文。如需持久化，请编辑 .tscn 文件。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6976,9 +6981,9 @@
         "lastRun": null
       },
       "size": {
-        "descBytes": 462,
+        "descBytes": 481,
         "schemaBytes": 1031,
-        "totalBytes": 1493
+        "totalBytes": 1512
       },
       "annotations": {
         "readOnlyHint": false,

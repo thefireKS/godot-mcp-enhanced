@@ -141,6 +141,10 @@ describe('B2: _capture 与面板信号双重消费去重', () => {
 });
 
 describe('B3: instance_registry pid 校验 + tmp 隔离', () => {
+  it('只为成功监听的编辑器登记实例，避免覆盖同端口的另一份记录', () => {
+    expect(REGISTRY_CODE).toContain('_write_instance_json.call_deferred()');
+    expect(REGISTRY_CODE).toMatch(/port: int = ws\.get_effective_port\(\)\s+if port == 0:\s+return\s+_instance_id =/);
+  });
   it('删除前验 pid(非自己持有的文件不删)', () => {
     expect(REGISTRY_CODE).toContain('file_pid != OS.get_process_id()');
     expect(REGISTRY_CODE).toMatch(/DirAccess\.remove_absolute\(_instance_file\)/);

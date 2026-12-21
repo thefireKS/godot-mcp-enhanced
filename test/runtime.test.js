@@ -87,7 +87,7 @@ import {
   enumerateTestScripts,
 } from '../src/tools/runtime.js';
 import { spawn } from 'child_process';
-import { readdirSync, writeFileSync, unlinkSync } from 'fs';
+import { existsSync, readdirSync, writeFileSync, unlinkSync } from 'fs';
 import {
   killProcess,
   clearOutputBuffer,
@@ -277,7 +277,7 @@ describe('runtime handleTool — run_project', () => {
     vi.clearAllMocks();
   });
 
-  it('spawns Godot in debug mode and sets running process', async () => {
+  it('spawns Godot without the blocking console debugger and sets running process', async () => {
     const proc = mockProc();
     setupSpawnMock(proc);
     const ctx = createMockCtx();
@@ -290,9 +290,23 @@ describe('runtime handleTool — run_project', () => {
     expect(result?.content?.[0]?.text).toContain('Running project');
     expect(spawn).toHaveBeenCalledTimes(1);
     const spawnArgs = spawn.mock.calls[0];
-    expect(spawnArgs[1]).toContain('--debug');
+    expect(spawnArgs[1]).not.toContain('--debug');
+    expect(spawnArgs[1].includes('--headless')).toBe(process.platform === 'darwin');
     // 守卫总纲(设计 §4.3):proc 按 sessionKey 写入桶(C-1:禁用 ctx.setRunningProcess)
     expect(getRunSessionProc('/fake/project')).toBe(proc);
+  });
+
+  it.each([
+    [{ headless: true }, true],
+    [{ headless: false }, false],
+    [{ preview: true }, false],
+    [{ preview: true, headless: true }, false],
+  ])('run_project %j selects the requested display', async (options, headless) => {
+    setupSpawnMock(mockProc());
+    await handleTool('runtime', {
+      action: 'run_project', project_path: '/fake/project', ...options,
+    }, createMockCtx());
+    expect(spawn.mock.calls[0][1].includes('--headless')).toBe(headless);
   });
 
   it('kills existing process before starting new one', async () => {
@@ -505,6 +519,15 @@ describe('runtime handleTool — get_debug_output', () => {
 describe('runtime handleTool — run_tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('reports a missing GUT runner before launching a test process', async () => {
+    existsSync.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    const result = await handleTool('runtime', {
+      action: 'run_tests', project_path: '/fake/project',
+    }, createMockCtx());
+    expect(result.content[0].text).toContain('addons/gut/gut_cmdln.gd');
+    expect(spawn).not.toHaveBeenCalled();
   });
 
   it('spawns Godot with GUT test runner', async () => {

@@ -31,6 +31,7 @@ interface EditorConnectionOptions {
   requestTimeout?: number;
   maxReconnectAttempts?: number;
   secret?: string;
+  secretProvider?: () => string | null;
   authTimeout?: number;
 }
 
@@ -172,7 +173,7 @@ export class EditorConnection {
   private readonly authTimeoutMs: number;
   private reconnectAttempt = 0;
   private readonly maxReconnectAttempts: number;
-  private readonly editorSecret: string | null;
+  private editorSecret: string | null;
   private authenticated = false;
   private authFailureCount = 0;
   private authFailed = false;  // IMP-8 (2026-06-26 review): 显式认证失败标志,加固 close handler wasConnected 判断(防 connectAttempt 边缘误判)
@@ -197,6 +198,8 @@ export class EditorConnection {
 
   async connect(): Promise<void> {
     const gen = ++this.connectGeneration;  // ipc P1-4: 本轮 connect 的 generation
+    const fresh = this.options.secretProvider?.();
+    if (fresh) this.editorSecret = fresh;
     // C-06: Clean up stale WebSocket before creating new one
     if (this.ws) {
       // L-9(2026-10-22 审查):removeAllListeners 把 close handler 一并摘掉,旧 ws 上

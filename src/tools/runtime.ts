@@ -6,7 +6,8 @@ import type { ToolContext, ToolResult } from '../types.js';
 import { maybeWrapUntrusted } from '../core/untrusted-wrap.js';
 import { textResult, errorResult } from '../types.js';
 import { appendOutput, createOutputLineFeeder, clearOutputBuffer, killProcess, forceKillTree, acquireProcessSlot, acquireShortRunningSlot, releaseShortRunningSlot, buildBusyErrorMessage, killOrphanGodotProcesses, registerSpawnedGodotPid, unregisterSpawnedGodotPid, normalizeProjectKey, ensureSessionCapacity, getRunSessionProc, setRunSessionProc, releaseRunSessionBusy, clearRunSession, markSessionStopping, markSessionExited, setSessionStatus, listRunSessions, getSession, isPidAlive } from '../core/process-state.js';
-import { cleanDeadInstanceSecrets } from '../core/bridge-client.js';
+import { cleanDeadInstanceSecrets, sendToBridge } from '../core/bridge-client.js';
+import { randomUUID } from 'crypto';
 import type { RunSession } from '../core/process-state.js';
 import { requireProjectPath } from '../core/args-validation.js';
 import { checkVersionMismatch, buildSafeEnv } from '../core/godot-finder.js';
@@ -19,7 +20,7 @@ import { join } from 'path';
 import { StringDecoder } from 'string_decoder';
 import { getLogger } from '../core/logger.js';
 import type { RiskLevel } from '../core/tool-registry.js';
-// 内存治理一期 Task 4:spawn 漏斗准入(game_window/editor 档)——run_project 与 launch_editor
+// 内存治理一期 Task 4:spawn 漏斗准入(headless/game_window/editor 档)——run_project 与 launch_editor
 import { acquireLease, bindLeasePid, releaseLease, projectPathFromArgs, type SpawnKind } from '../core/memory-guard.js';
 // 内存治理一期 Task 5:看门狗杀归因——runGutProcess/run_project close 命中 wasMemKilled
 // 时优先报 MEM_BUDGET_EXCEEDED(单片 denial 同通道;会话行进 errors 分类可见)
@@ -109,10 +110,10 @@ function activeProjectKeyOf(ctx: ToolContext): string {
 // close handler 清理段)比对后才允许 close。
 let profilerOwnerKey: string | undefined;
 
-// 内存治理一期 Task 4:game_window 租约登记(sessionKey → leaseId)。停旧段凭它
+// 内存治理一期 Task 4:游戏租约登记(sessionKey → leaseId)。停旧段凭它
 // 主动归还被停会话的租约(不等 close 事件兜底——新一轮 acquire 前旧租约就该出预算);
 // close/error 释放走闭包 leaseId(条件删除防旧回调误删新一轮条目)。
-const gameWindowLeases = new Map<string, string>();
+const gameLeases = new Map<string, string>();
 
 // 内存治理一期 Task 5:看门狗杀归因行(sessionKey → 归因报文)。run_project close 命中
 // wasMemKilled 时记录,供杀后的 get_debug_output/stop 附结构化 mem_budget_exceeded 字段
@@ -140,6 +141,7 @@ export function getToolDefinitions(): Tool[] {
           wait_for_bridge: { type: 'boolean', default: false, description: 'true 时 spawn 后轮询 bridge 就绪(默认 false,向后兼容)' },
           profiling: { type: 'boolean', default: false, description: 'true 时 spawn 前绑 debugger 端口并传 --remote-debug(函数级 profiling 前置,之后用 profiler capture_functions 采样;仅 spawn 模式,attach/已运行会话无 debugger 通道)' },
           bridge_timeout: { type: 'number', default: 10, description: 'wait_for_bridge 轮询总预算(秒,默认 10)' },
+          headless: { type: 'boolean', description: 'run_project: 无窗口运行，macOS 自动运行默认开启。截图时传 false。preview 始终开窗，profiling 默认开窗。' },
           preview: { type: 'boolean', default: false, description: '预览模式:禁用自动停止,游戏窗口常驻,用户关窗即结束(AI 改完代码/场景后的人工视觉验证);默认不与 wait_for_bridge 组合(bridge 未就绪会终止游戏,见规则)' },
           test_script: { type: 'string', description: '测试脚本或目录路径（默认 res://test/）', default: 'res://test/' },
           quit_flag: { type: 'string', enum: ['gquit', 'gexit'], default: 'gquit', description: 'run_tests 的 GUT 退出标志。默认 gquit(GUT ≤9.5);GUT 9.6+ 移除 -gquit(报 Unknown arguments: -gquit)时切 gexit' },
@@ -174,6 +176,33 @@ export function computeRunTimeout(rawTimeout: unknown, bridgeTimeout: number, wa
   }
   const base = Math.max(5, raw || 30);
   return waitForBridge ? Math.max(bridgeTimeout + 10, base) : base;
+}
+
+// macOS 窗口收到 SIGTERM 可能在 Metal 退出时崩溃，先请求该子进程的桥正常退出。
+// 每次启动独立标识，防止同时运行相同项目时让别的进程退出。
+const windowStops = new WeakMap<ChildProcess, string>();
+async function stopGame(proc: ChildProcess): Promise<void> {
+  const stopId = windowStops.get(proc);
+  if (stopId && proc.exitCode === null && !proc.killed) {
+    try {
+      const response = await sendToBridge('runtime.stop_window', { stop_id: stopId }, 750, { poke: false });
+      if (!response.error && proc.exitCode === null) {
+        await new Promise<void>(resolve => {
+          const done = () => {
+            clearTimeout(timer);
+            proc.off('exit', done);
+            resolve();
+          };
+          const timer = setTimeout(done, 1500);
+          proc.once('exit', done);
+        });
+      }
+      if (proc.exitCode !== null) return;
+    } catch (err) {
+      getLogger().debug('runtime', `Window close unavailable: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  await killProcess(proc);
 }
 
 /** run_project 核心链(Web GUI 项目面板 spec §6:工具与面板双消费)。
@@ -226,7 +255,7 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
     if (existingProc.pid && willSignal) killedPreviousPids.push(existingProc.pid);
     markSessionStopping(p);
     releaseRunSessionBusy(p);
-    await killProcess(existingProc);
+    await stopGame(existingProc);
     clearRunSession(p);
   }
   // 被杀尾注(终审 M-3):紧跟停旧段算好,供下方**全部**出口共用——四条成功响应(经 sessionNote)
@@ -238,13 +267,13 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
     ? ` (killed previous instance pid: ${killedPreviousPids.join(',')})`
     : '';
 
-  // 内存治理 Task 4:被停会话的 game_window 租约立即归还(不等旧进程 close 事件——
+  // 内存治理 Task 4:被停会话的游戏租约立即归还(不等旧进程 close 事件——
   // kill 后 close 可能延迟,旧租约挂账会让下方 acquireLease 被自家历史占预算)。
   {
-    const oldLeaseId = gameWindowLeases.get(sessionKey);
+    const oldLeaseId = gameLeases.get(sessionKey);
     if (oldLeaseId !== undefined) {
       releaseLease(oldLeaseId);
-      gameWindowLeases.delete(sessionKey);
+      gameLeases.delete(sessionKey);
     }
   }
 
@@ -258,20 +287,22 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
     return textResult(buildBusyErrorMessage(sessionKey) + killedNote);
   }
 
-  // 内存治理 Task 4:spawn 前准入(game_window 档,3GB)。拒则不 spawn,释放 busy 槽
-  // 后透传 denial(Bazel 报文自含占用清单与建议)。preview 本期不特判(Review Focus 6)。
-  const admit = acquireLease('game_window', p);
+  // 内存预算与实际启动参数共用同一判定，预览窗口始终按有窗口的游戏计费。
+  const profiling = args.profiling === true;
+  const headless = !preview && (args.headless === true ||
+    (args.headless === undefined && process.platform === 'darwin' && !profiling));
+  const admit = acquireLease(headless ? 'headless' : 'game_window', p);
   if ('denial' in admit) {
     releaseRunSessionBusy(sessionKey);
     setSessionStatus(sessionKey, 'errored');
     return opsErrorResult(admit.denial.code, admit.denial.message + killedNote);
   }
   const gameLeaseId = admit.lease.id;
-  gameWindowLeases.set(sessionKey, gameLeaseId);
+  gameLeases.set(sessionKey, gameLeaseId);
   /** 释放本次租约 + 条件删登记(旧回调不得误删新一轮条目;releaseLease 幂等)。 */
   const releaseGameLease = () => {
     releaseLease(gameLeaseId);
-    if (gameWindowLeases.get(sessionKey) === gameLeaseId) gameWindowLeases.delete(sessionKey);
+    if (gameLeases.get(sessionKey) === gameLeaseId) gameLeases.delete(sessionKey);
   };
 
   ctx.setProjectDir(p);   // 活跃指针切换(唯一切换点)
@@ -289,7 +320,9 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
   // 为准)。GD 侧 _owner_pid() 读它写进 registry 心跳与 ping 响应(ownerPid),TS 侧
   // resolveBridgePort 偏好本 server 起的实例、annotatePingOwner 对他人实例告警——多会话
   // 并行时不再被「最新心跳胜出」吸到别的会话起的游戏。手动起的游戏无此 env,行为不变。
-  const profiling = args.profiling === true;
+  const stopId = process.platform === 'darwin' && !headless && waitForBridge ? randomUUID() : '';
+  const gameArgs = ['--path', p];
+  if (headless) gameArgs.push('--headless');
   if (ctx.functionProfiler && profilerOwnerKey === sessionKey) {
     ctx.functionProfiler.close();
     ctx.functionProfiler = undefined;
@@ -300,10 +333,10 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
       const profiler = await DebuggerProfiler.create();
       ctx.functionProfiler = profiler;
       profilerOwnerKey = sessionKey;   // 属主弱关联(I-1)
-      const dbgArgs = ['--path', p, '--debug', '--remote-debug', `tcp://127.0.0.1:${profiler.port}`];
+      const dbgArgs = [...gameArgs, '--debug', '--remote-debug', `tcp://127.0.0.1:${profiler.port}`];
       proc = spawn(godot, dbgArgs, {
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...buildSafeEnv(), GODOT_MCP_BRIDGE_OWNER_PID: String(process.pid) },
+        env: { ...buildSafeEnv(), GODOT_MCP_BRIDGE_OWNER_PID: String(process.pid), GODOT_MCP_BRIDGE_STOP_ID: stopId },
       });
     } catch (err) {
       releaseRunSessionBusy(sessionKey);   // C-1:按 key 释放(不落活跃桶)
@@ -322,9 +355,10 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
   // C-1:按 key 释放 + 桶终态 errored;:219 的 ctx.setRunningProcess(null) 已删除
   // (proc 从未 setRunSessionProc,X 桶无需清——设计 §4.3 点名)。
   try {
-    proc = spawn(godot, ['--path', p, '--debug'], {
+    // 单独使用 --debug 会让脚本报错的游戏等待控制台输入，连带阻塞桥。
+    proc = spawn(godot, gameArgs, {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...buildSafeEnv(), GODOT_MCP_BRIDGE_OWNER_PID: String(process.pid) },
+      env: { ...buildSafeEnv(), GODOT_MCP_BRIDGE_OWNER_PID: String(process.pid), GODOT_MCP_BRIDGE_STOP_ID: stopId },
     });
   } catch (err) {
     releaseRunSessionBusy(sessionKey);
@@ -360,7 +394,7 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
         releaseRunSessionBusy(sessionKey);
         markSessionStopping(p);
         flushOutputLines();   // 2026-12-20(L-2):挪快照前补送
-        void killProcess(proc);
+        void stopGame(proc);
         clearRunSession(sessionKey);
       }
       if (proc.pid) unregisterSpawnedGodotPid(proc.pid);  // 守卫外：该 proc 退出即移除自身 pid
@@ -428,6 +462,7 @@ export async function executeRunProject(args: Record<string, unknown>, ctx: Tool
   // 对"活跃桶旧 proc"生效,并发+活跃切换下杀错窗;setRunSessionProc 仅杀本桶旧 proc)。
   // 传原始 p(内部 normalize 到同 key):setRunSessionProc 顺带把桶 displayPath
   // 刷新为原始写法,供上限/会话清单显示(设计 §4.1 displayPath)。
+  if (stopId) windowStops.set(proc, stopId);
   setRunSessionProc(p, proc, true); // skip busy check — slot acquired via acquireProcessSlot above
   // 内存治理二期 Task 1:preview 落桶(IdleTimer 空闲回收豁免判据;重跑同桶直接覆盖刷新)。
   {
@@ -821,7 +856,7 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
         return textResult('No project is currently running.');
       }
       markSessionStopping(stopTargetKey);
-      await killProcess(targetProc);
+      await stopGame(targetProc);
       releaseRunSessionBusy(stopTargetKey);
 
       // B3(反馈批次 2026-11-12): kill 成功后 best-effort 清本项目死实例 secret——判死=
@@ -911,6 +946,9 @@ export async function handleTool(name: string, args: Record<string, unknown>, ct
         // 含 .. 的合法文件名如 foo..bar.gd 不误伤)。
         if (rawTestScript.replace(/\\/g, '/').split('/').some(seg => seg === '..')) {
           return textResult(`Error: test_script must not contain ".." path segments, got: "${rawTestScript}"`);
+        }
+        if (!existsSync(join(p, 'addons', 'gut', 'gut_cmdln.gd'))) {
+          return opsErrorResult('FILE_NOT_FOUND', 'run_tests 需要安装 GUT (addons/gut/gut_cmdln.gd)。');
         }
         const testScript = rawTestScript;
         const godot = await ctx.findGodot();

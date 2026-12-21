@@ -1,5 +1,6 @@
 // Scene instance operations: instance_scene, set_instance_property, detach_instance.
 
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'fs';
 import { writeFileAtomic } from '../../core/fs-atomic.js';
 import type { ToolContext, ToolResult } from '../../types.js';
@@ -8,8 +9,8 @@ import { requireProjectPath } from '../../core/args-validation.js';
 import { resolveWithinRoot, normalizeUserProjectPath } from '../../core/path-utils.js';
 import { findInstanceNode, detachInstance, nodePathToNameAndParent } from '../../tscn/tscn-editor.js';
 import { executeGdscriptRuntime as executeGdscript } from '../../gdscript-executor.js';
-import { normalizeNodePath, gdEscape, escapeForGdLiteral, toSnakeCase, SCENE_TREE_HEADER, opsErrorResult, parseGdscriptResult } from '../shared.js';
-import { gdScriptSetLine, TRY_SET_HELPER } from './helpers.js';
+import { normalizeNodePath, gdEscape, escapeForGdLiteral, toSnakeCase, SCENE_EDIT_HEADER, opsErrorResult, parseGdscriptResult } from '../shared.js';
+import { cleanSceneTemps, gdScriptSetLine, TRY_SET_HELPER } from './helpers.js';
 import { BLOCKED_PROPS } from '../../core/shared/blocked-props.js';
 
 // A3 (2026-07-13 enhanced-vs-godogen 对比测试核实): instance_scene/set_instance_property 此前
@@ -17,7 +18,7 @@ import { BLOCKED_PROPS } from '../../core/shared/blocked-props.js';
 // set_instance_property 的 target.owner==root 检查恒 false → NODE_NOT_INSTANCE。此 block 对齐
 // add_node(godot_operations.gd:308-321) 与 scene-commit.ts:118: pack 场景根(_mcp_scene_instance)
 // 并 ResourceSaver.save 到 scenePath, 失败回 error 终止。无尾随换行(调用处前置 \n)。
-function persistSceneBlock(scenePath: string): string {
+function persistSceneBlock(scenePath: string, id: string): string {
   const sp = escapeForGdLiteral(scenePath);
   return [
     '\tvar _packed = PackedScene.new()',
@@ -28,18 +29,14 @@ function persistSceneBlock(scenePath: string): string {
     '\t\treturn',
     '\tvar _full := "' + sp + '"',
     '\tvar _ext := _full.get_extension()',
-    '\tvar _tmp := _full + ".tmp." + _ext',
-    '\tif FileAccess.file_exists(_tmp):',
-    '\t\tDirAccess.remove_absolute(_tmp)',
+    `\tvar _tmp := _full + ".tmp.${id}." + _ext`,
     '\tvar _save_err := ResourceSaver.save(_packed, _tmp)',
     '\tif _save_err != OK:',
-    '\t\tDirAccess.remove_absolute(_tmp)',
     '\t\t_mcp_output("error", "Failed to save scene: " + str(_save_err))',
     '\t\t_mcp_done()',
     '\t\treturn',
     '\tvar _ren := DirAccess.rename_absolute(_tmp, _full)',
     '\tif _ren != OK:',
-    '\t\tDirAccess.remove_absolute(_tmp)',
     '\t\t_mcp_output("error", "Failed to rename tmp: " + str(_ren))',
     '\t\t_mcp_done()',
     '\t\treturn',
@@ -53,6 +50,8 @@ export async function handleInstanceScene(args: Record<string, unknown>, ctx: To
 
   const p = requireProjectPath(args);
   const scenePath = resolveWithinRoot(p, normalizeUserProjectPath(args.scene_path as string));
+  const guard = await ctx.checkEditorSceneSave?.(scenePath);
+  if (guard?.blocked) return opsErrorResult('EDITOR_SCENE_OPEN', guard.message ?? 'Scene open in editor');
   const instancePath = String(args.instance_path);
 
   if (!instancePath.endsWith('.tscn') || !/^res:\/\/[a-zA-Z0-9_\-/.]+\.tscn$/.test(instancePath)) {
@@ -90,7 +89,8 @@ export async function handleInstanceScene(args: Record<string, unknown>, ctx: To
 
   const nameLine = nodeName ? `\n\t_inst.name = "${gdEscape(nodeName)}"` : '';
 
-  const script = `${SCENE_TREE_HEADER}
+  const id = randomUUID();
+  const script = `${SCENE_EDIT_HEADER}
 ${TRY_SET_HELPER}
 func _initialize():
 \tif not _mcp_load_scene("${escapeForGdLiteral(scenePath)}"):
@@ -105,7 +105,7 @@ func _initialize():
 \t\t_mcp_output("error", "Resource is not a PackedScene: ${escapeForGdLiteral(instancePath)}")
 \t\t_mcp_done()
 \t\treturn
-\tvar _inst = _scene_res.instantiate()
+\tvar _inst = _scene_res.instantiate(PackedScene.GEN_EDIT_STATE_INSTANCE)
 \tif _inst == null:
 \t\t_mcp_output("error", "Failed to instantiate: ${escapeForGdLiteral(instancePath)}")
 \t\t_mcp_done()
@@ -117,12 +117,12 @@ func _initialize():
 \t\treturn
 \t_parent.add_child(_inst, true)
 \t_inst.owner = _mcp_scene_instance
-${persistSceneBlock(scenePath)}
+${persistSceneBlock(scenePath, id)}
 \t_mcp_output("instanced", {
 \t\t"node_name": str(_inst.name),
 \t\t"node_type": _inst.get_class(),
 \t\t"instance_of": "${escapeForGdLiteral(instancePath)}",
-\t\t"path": str(_inst.get_path())
+\t\t"path": "/root/" + str(_mcp_scene_instance.name) + "/" + str(_mcp_scene_instance.get_path_to(_inst))
 \t})
 \t_mcp_done()
 `;
@@ -130,7 +130,7 @@ ${persistSceneBlock(scenePath)}
   const godot = await ctx.findGodot();
   const result = await executeGdscript({
     godotPath: godot, projectPath: p, code: script, timeout: 30, loadAutoloads: true,
-  });
+  }).finally(() => cleanSceneTemps([scenePath], id));
   return parseGdscriptResult(result, [], (msg) => {
     if (msg.includes('not found')) return 'NODE_NOT_FOUND';
     if (msg.includes('not a PackedScene')) return 'INVALID_RESOURCE';
@@ -150,6 +150,8 @@ export async function handleSetInstanceProperty(args: Record<string, unknown>, c
 
   const p = requireProjectPath(args);
   const scenePath = resolveWithinRoot(p, normalizeUserProjectPath(args.scene_path as string));
+  const guard = await ctx.checkEditorSceneSave?.(scenePath);
+  if (guard?.blocked) return opsErrorResult('EDITOR_SCENE_OPEN', guard.message ?? 'Scene open in editor');
   const nodePath = normalizeNodePath(args.node_path as string);
   const rawPropName = String(args.property);
   const propName = toSnakeCase(rawPropName);
@@ -172,7 +174,8 @@ export async function handleSetInstanceProperty(args: Record<string, unknown>, c
     return opsErrorResult('INVALID_VALUE', `Cannot set property "${propName}": non-finite value`);
   }
 
-  const script = `${SCENE_TREE_HEADER}
+  const id = randomUUID();
+  const script = `${SCENE_EDIT_HEADER}
 ${TRY_SET_HELPER}
 func _initialize():
 \tif not _mcp_load_scene("${escapeForGdLiteral(scenePath)}"):
@@ -190,7 +193,7 @@ func _initialize():
 \t\t_mcp_done()
 \t\treturn
 \t${propLine}
-${persistSceneBlock(scenePath)}
+${persistSceneBlock(scenePath, id)}
 \t_mcp_output("set_property", {"node": "${escapeForGdLiteral(nodePath)}", "property": "${gdEscape(propName)}"})
 \t_mcp_done()
 `;
@@ -199,7 +202,7 @@ ${persistSceneBlock(scenePath)}
   const loadAutoloads = args.load_autoloads !== false;
   const result = await executeGdscript({
     godotPath: godot, projectPath: p, code: script, timeout: 30, loadAutoloads,
-  });
+  }).finally(() => cleanSceneTemps([scenePath], id));
   return parseGdscriptResult(result, [], (msg) => {
     if (msg.includes('not found')) return 'NODE_NOT_FOUND';
     if (msg.includes('NODE_NOT_INSTANCE')) return 'NODE_NOT_INSTANCE';
@@ -209,7 +212,7 @@ ${persistSceneBlock(scenePath)}
   });
 }
 
-export function handleDetachInstance(args: Record<string, unknown>): ToolResult {
+export async function handleDetachInstance(args: Record<string, unknown>, ctx?: ToolContext): Promise<ToolResult> {
   if (!args.project_path) return opsErrorResult('MISSING_PARAM', 'project_path is required');
   if (!args.scene_path) return opsErrorResult('MISSING_PARAM', 'scene_path is required');
   if (!args.node_path) return opsErrorResult('MISSING_PARAM', 'node_path is required');
@@ -219,6 +222,11 @@ export function handleDetachInstance(args: Record<string, unknown>): ToolResult 
 
   if (!existsSync(sceneAbsPath)) {
     return textResult(`Error: Scene file not found: ${sceneAbsPath}`);
+  }
+  // a scene open in the editor is edited there; writing its file here would be overwritten
+  if (ctx?.checkEditorSceneSave) {
+    const sceneGuard = await ctx.checkEditorSceneSave(sceneAbsPath);
+    if (sceneGuard.blocked) return opsErrorResult('EDITOR_SCENE_OPEN', sceneGuard.message ?? `Scene open in editor: ${sceneAbsPath}`);
   }
 
   let nodeName: string;

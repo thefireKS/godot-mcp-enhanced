@@ -20,10 +20,10 @@ describe('headless instantiate_class whitelist (P1 RCE)', () => {
     expect(GD).toMatch(/"Control"/);
     expect(GD).toMatch(/"Button"/);
     // 反向：白名单数组中不含裸 "Node"（防误加回 → extends Node 绕过）
-    const wlBlock = GD.match(/const ALLOWED_HEADLESS_TYPES[\s\S]{0,1200}?\]/);
+    const wlBlock = GD.match(/const ALLOWED_HEADLESS_TYPES:\s*Array\s*=\s*\[[^\]]*\]/);
     expect(wlBlock, 'ALLOWED_HEADLESS_TYPES array block found').toBeTruthy();
-    expect(wlBlock![0]).not.toMatch(/^[\t ]*"Node",/m);
-    expect(wlBlock![0]).not.toMatch(/,\s*"Node"\s*,/);
+    expect(wlBlock![0]).not.toContain('"Node"');
+    expect(wlBlock![0]).toContain('"TileMapLayer"');
   });
 
   it('ClassDB branch uses whitelist membership (not is_parent_class fallback)', () => {

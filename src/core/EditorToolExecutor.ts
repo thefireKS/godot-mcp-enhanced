@@ -181,7 +181,12 @@ export class EditorToolExecutor {
       // PII 护栏(G2 收尾): 连接错误 message 是连接语义(Not connected 等,非 PII),客户端需识别;
       // 非连接错误(GDScript 报错等)可能含绝对路径/项目名 = PII,用 classifyError 的 safeMessage。
       const classified = classifyError(err);
-      const safeErrorText = isConnectionError ? message : classified.safeMessage;
+      // 只回显请求中的节点名，避免泄露插件返回的本机路径。
+      let safeErrorText = isConnectionError ? message : classified.safeMessage;
+      if (errCode === -32009) safeErrorText = 'Resource open in editor';
+      if (errCode === -32002 && toolName === 'scene' && message.startsWith('Node not found:') && typeof args.node_path === 'string') {
+        safeErrorText = `Node not found: ${args.node_path}`;
+      }
       if (!isConnectionError) {
         // 完整 message 仅 log 到 server(诊断不丢),不外传 client
         getLogger().debug('editor', `Editor tool error [${classified.category}/${classified.code}]: ${message}`);

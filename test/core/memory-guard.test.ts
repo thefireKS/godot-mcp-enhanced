@@ -38,6 +38,7 @@ import {
   declaredMBFor,
   memoryGuardEnabled,
   getMachineMemorySnapshot,
+  parseDarwinAvailableBytes,
   sampleRssBytes,
   listActiveLeases,
   acquireLease,
@@ -684,7 +685,15 @@ describe('⑫ 二期 Task 2:整机软阈值 pressure 状态机(拒新保旧+上�
     expect('lease' in acquireLease('headless', 'D:/proj')).toBe(true); // 恢复后重新受理
   });
 
+  it('parses macOS memory pressure readings without confusing zero with failure', () => {
+    expect(parseDarwinAvailableBytes('The system has 8192 pages.\nSystem-wide memory free percentage: 53%\n', 1000)).toBe(530);
+    expect(parseDarwinAvailableBytes('System-wide memory free percentage: 0%', 1000)).toBe(0);
+    expect(parseDarwinAvailableBytes('System-wide memory free percentage: 101%', 1000)).toBeUndefined();
+    expect(parseDarwinAvailableBytes('', 1000)).toBeUndefined();
+  });
+
   it('⑤ 接线:watchdog pollOnce 每轮喂快照推进状态机(持续跌破 4 轮恰满 30s 进 pressure)', async () => {
+    vi.stubEnv('GODOT_MCP_MEM_PRESSURE_HARD_MB', '1');
     vi.stubEnv('GODOT_MCP_MEM_PRESSURE_SOFT_MB', '999999'); // 阈值抬到必跌破(两平台物理读数恒低)
     for (let i = 0; i < 4; i++) {
       if (i > 0) vi.advanceTimersByTime(10_000); // 对齐看门狗默认 10s 轮询节奏

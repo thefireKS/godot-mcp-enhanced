@@ -41,7 +41,7 @@ export async function startBridgeSession(
   }
   setBridgeProjectDir(projectAbs);
   const run = await runtime.handleTool('runtime', {
-    action: 'run_project', project_path: projectAbs, wait_for_bridge: true, bridge_timeout: bridgeTimeout, timeout: runTimeout,
+    action: 'run_project', project_path: projectAbs, headless: false, wait_for_bridge: true, bridge_timeout: bridgeTimeout, timeout: runTimeout,
   }, ctx);
   const runText = run?.content[0]?.type === 'text' ? run.content[0].text : '';
   if (!runText.includes('Bridge ready')) {

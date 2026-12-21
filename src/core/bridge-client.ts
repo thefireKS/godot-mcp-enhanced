@@ -604,6 +604,8 @@ export function registerBridgePushHandler(handler: ((params: Record<string, unkn
  *  对端归属核验(2026-12-07):降级前先确认端口监听进程属于当前 OS 用户,不是本人或核验不了
  *  就不发明文(抛 PEER_UNVERIFIED);残余面收窄为"同一用户下的其他进程"。 */
 async function _doConnect(timeout: number): Promise<Socket> {
+  // 复用已认证的长连接时无需读盘。重连时游戏可能已换端口或重启并轮换密钥。
+  invalidateBridgeSecret();
   // 批4-T2: 降级记忆 TTL 内直接明文;过期则重试 CR(成功复位,失败按降级矩阵处置)
   // Nit-N1(2026-10-22 审查): 补 !_requireBridgeCrAuth()——与降级写入点(:470)和 probe
   // 降级点对称。正常时序不可达(REQUIRE=true 时记忆永不写入),仅 env 运行时从无到有

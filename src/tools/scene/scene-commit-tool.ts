@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { cleanSceneTemps } from './helpers.js';
 import type { Tool } from "@modelcontextprotocol/server";
 
 // src/tools/scene-commit-tool.ts
@@ -98,12 +100,13 @@ export async function handleCommitAction(
   // resolveWithinRoot realpath 纵深校验(拦 URL 编码/symlink 等绕过浅校验的形态,
   // memory: file-path-args-whitelist-blindspot)。不存在的路径无覆写面——GD 侧 load null
   // 走 "TileSet resource not found" 结构化错误,放行到执行层。
+  const targets = [absPath];
   for (const op of operations) {
     if (!TILESET_RESOURCE_OPS.has(op.op as string)) continue;
     const rel = normalizeUserProjectPath(op.tileset_path as string);
     if (existsSync(resolve(p, rel))) {
       try {
-        resolveWithinRoot(p, rel);
+        targets.push(resolveWithinRoot(p, rel));
       } catch {
         return opsErrorResult('INVALID_PARAMS', `Op tileset_path escapes project root: ${String(op.tileset_path)}`);
       }
@@ -169,11 +172,13 @@ export async function handleCommitAction(
       .map(t => t.replace(/^res:\/\//, ''));
     restorePoint = createRestorePoint(p, [scenePath.replace(/\\/g, '/'), ...relTilesets]);
   }
+  const tempId = randomUUID();
   const script = generateCommitScript(
     resPath,
     operations as unknown as CommitOperation[],
     save,
     stopOnError,
+    tempId,
   );
 
   // Execute via Godot process
@@ -193,28 +198,26 @@ export async function handleCommitAction(
 
     // Parse COMMIT_RESULT from output
     const commitResult = parseCommitResult(result.raw_output || result.run_error || '');
-    // F-2 (批 F, 2026-08-14; 批F fix 收口): 真失败(COMMIT_RESULT success:false)不再假成功——
-    // 顶层置 isError,防 AI 与 middleware 把失败当成功。单条件 success 驱动,统一覆盖三类真失败:
-    // 保存失败(ENOSPC/EACCES → err != OK → success:false)/stopOnError 中止(stopBlock success:false,
-    // 含 save=false 的中止——原 save && saved===false 条件把该 corner 误排除)/load 失败。
-    // save=false 正常完成的 saved:false 伴随 success:true,不触发;commitResult 为 null
-    // (GDScript 崩溃无 COMMIT_RESULT)时短路走 fallback,行为不变。
     // 批 B2: restore_point 字段注入两条返回路径(成功与失败都带——失败后回滚正是主场景)。
     const rpField = restorePoint
       ? { restore_point: { id: restorePoint.id, files: restorePoint.files } }
       : {};
-    if (commitResult?.success === false) {
-      return { content: [{ type: 'text', text: JSON.stringify({ ...commitResult, ...rpField }, null, 2) }], isError: true };
+    if (!commitResult) {
+      return {
+        content: [{ type: 'text', text: JSON.stringify({
+          success: false,
+          error: result.compile_error || result.run_error || 'Commit script ended without a result',
+          errors: result.errors,
+          raw_output: result.raw_output,
+          ...rpField,
+        }, null, 2) }],
+        isError: true,
+      };
     }
-    return textResult(JSON.stringify(commitResult
-      ? { ...commitResult, ...rpField }
-      : {
-        success: result.run_success,
-        raw_output: result.raw_output,
-        errors: result.errors,
-        ...rpField,
-      }, null, 2));
+    const reply = textResult(JSON.stringify({ ...commitResult, ...rpField }, null, 2));
+    return commitResult.success === false ? { ...reply, isError: true } : reply;
   } finally {
+    if (save) cleanSceneTemps(targets, tempId);
     releaseShortRunningSlot();
   }
 }

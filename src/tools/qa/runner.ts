@@ -145,6 +145,8 @@ export async function runQaSuite(
       if (o.auto_run) {
         const r = await runtime.handleTool('runtime', {
           action: 'run_project',
+          ...(suite.steps.some(s => s.type === 'screenshot' ||
+            (s.type === 'assert' && s.assert === 'screenshot_diff')) ? { headless: false } : {}),
           project_path: projectPath,
           wait_for_bridge: true,
           bridge_timeout: o.bridge_timeout_s,

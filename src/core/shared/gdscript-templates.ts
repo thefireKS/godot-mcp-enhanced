@@ -74,7 +74,7 @@ export const GD_MCP_OUTPUT: readonly string[] = [
   '\t_mcp_outputs.append({"key": key, "value": str(value)})',
 ];
 
-export const SCENE_TREE_HEADER = [
+const sceneTreeHeader = (edit: boolean) => [
   'extends SceneTree',
   '',
   'var _mcp_outputs: Array = []',
@@ -106,7 +106,7 @@ export const SCENE_TREE_HEADER = [
   '	if _sr == null:',
   '		_mcp_output("error", "Failed to load scene: " + sp + " — scene or its attached scripts failed to compile, check script dependencies/autoloads (headless lacks autoload/class_name resolution; structural changes should use the editor WS channel)")',
   '		return false',
-  '	_mcp_scene_instance = _sr.instantiate()',
+  edit ? '	_mcp_scene_instance = _sr.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)' : '	_mcp_scene_instance = _sr.instantiate()',
   '	_r.add_child(_mcp_scene_instance)',
   '	return true',
   '',
@@ -241,3 +241,7 @@ export const SCENE_TREE_HEADER = [
   '	if Engine.get_main_loop() == self:',
   '		quit(0)',
 ].join('\n');
+
+export const SCENE_TREE_HEADER = sceneTreeHeader(false);
+// 写回场景时保留子场景状态，避免把子场景默认值写成覆盖属性。
+export const SCENE_EDIT_HEADER = sceneTreeHeader(true);

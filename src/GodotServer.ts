@@ -15,6 +15,8 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 import { join } from 'path';
 import { spawn } from 'node:child_process';
 import { z } from 'zod';
+import { PROFILE_INSTRUCTIONS } from './core/profile-text.js';
+import { PROFILE_TOOLS } from './core/profile-tools.js';
 import { readInstructions } from './core/instructions.js';
 import { registerBridgePushHandler, setBridgeProjectDir } from './tools/game-bridge.js';
 import { closeAllDapSessions } from './tools/dap.js';
@@ -176,6 +178,8 @@ export class GodotServer {
     this.connectionMode = options.connectionMode ?? 'headless';
     this.noFallback = options.noFallback ?? false;
     this.agentCtx = new AgentContextManager();
+    const profile = options.mode ?? 'full';
+    const perToolProfile = Object.hasOwn(PROFILE_TOOLS, profile);
     this.server = new Server(
       { name: 'godot-mcp-enhanced', version: pkgVersion },
       {
@@ -220,7 +224,7 @@ export class GodotServer {
             },
           },
         },
-        instructions: readInstructions(),
+        instructions: perToolProfile ? PROFILE_INSTRUCTIONS[profile] : readInstructions(),
         // P1-4 (SEP-2549): 为 cacheable result 提供 ttlMs/cacheScope 提示。
         // ⚠️ era-gated:SDK v2 的 fillCacheFields 只在 modern-era(2026-07-28+)encodeResult 跑。
         // enhanced 当前默认 supportedProtocolVersions 仅 legacy era,故 cacheHints 当前对客户端是 no-op
@@ -289,7 +293,7 @@ export class GodotServer {
       // CMP-16-B (2026-08-08): merge 动态工具(live schema 从 editor addon 拉取)。
       // 静态工具先过滤(getFilteredTools),再追加动态工具(经 isToolAllowed 在调用层放行)。
       const staticTools = dispatcher.getFilteredTools();
-      const dynamicTools = await mergeDynamicTools(staticTools);
+      const dynamicTools = Object.hasOwn(PROFILE_TOOLS, this.options.mode ?? 'full') ? [] : await mergeDynamicTools(staticTools);
       // 2026-12-19:`anthropic/` 前缀的 meta 只发给协商到 2025-06-18 及以后的客户端——
       // 协商不到或更旧时剥掉,那些客户端拿到的清单与不加时一致(见 src/core/tool-meta-gate.ts)。
       const protocolVersion = resolveRequestProtocolVersion(this.server, ctx);
@@ -749,6 +753,9 @@ export class GodotServer {
     await this.connectTransport(new StdioServerTransport());
     log('Godot MCP Enhanced server running on stdio');
 
+    // An unattended stdio client should not create a web portal in the project.
+    const webGuiEnabled = (process.env.GODOT_MCP_WEB_GUI ?? (process.env.GODOT_MCP_NO_DASHBOARD === '1' ? '0' : '1')) !== '0';
+
     // 批4-T7(五维评估 P2 抗抵赖): server 启动事件落机器级审计——含审计开关状态。
     // 关键设计:本留痕不经 isAuditEnabled 检查(appendMachineAuditLine 天然不受控),
     // 否则 GODOT_MCP_AUDIT=false 时零留痕,事后无法区分"没操作"与"审计被关"。
@@ -763,7 +770,7 @@ export class GodotServer {
           audit_enabled: isAuditEnabled(),  // false 也如实留痕(本留痕不经开关,这正是意义所在)
           audit_strict: process.env.GODOT_MCP_AUDIT_STRICT === 'true',
           read_only: this.options.readOnly === true,
-          web_gui: process.env.GODOT_MCP_WEB_GUI !== '0',
+          web_gui: webGuiEnabled,
         },
       });
     } catch (e) {
@@ -777,7 +784,7 @@ export class GodotServer {
 
     // Web GUI(设计 §3.2):connect 后即起,run() resolve 前三态已定(消除 index.ts 决策竞态)。
     // env=0 关闭(与 GODOT_MCP_NO_DASHBOARD 同模式);任何异常降级禁用,绝不拖垮主流程。
-    if (process.env.GODOT_MCP_WEB_GUI !== '0') {
+    if (webGuiEnabled) {
       try {
         // daemon 批 A(Task 5):注入面从内联构造改为共享工厂(本类 buildWebGuiOptions)
         // ——stdio 传空 overrides(注入面与工厂抽取前逐字段一致),daemon 侧由

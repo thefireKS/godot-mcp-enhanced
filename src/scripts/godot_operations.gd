@@ -407,6 +407,7 @@ const ALLOWED_HEADLESS_TYPES: Array = [
 	"Area3D", "Marker3D", "PathFollow3D", "VisibleOnScreenNotifier3D",
 	"Node2D", "Sprite2D", "AnimatedSprite2D",
 	"CollisionShape2D", "Area2D", "RigidBody2D", "CharacterBody2D",
+	"TileMapLayer", "Marker2D", "StaticBody2D", "AnimatableBody2D", "CollisionPolygon2D", "Polygon2D", "Line2D", "Camera2D", "Path2D", "PathFollow2D", "RayCast2D",
 	"AudioStreamPlayer", "AudioStreamPlayer2D", "AudioStreamPlayer3D",
 	"AnimationPlayer", "AnimationTree", "Timer",
 	"Control",
@@ -545,7 +546,7 @@ func add_node(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		_exit_with(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
 
 	var parent_path = "root"
 	if params.has("parent_node_path"):
@@ -627,7 +628,7 @@ func _load_scene_or_exit(params) -> Dictionary:
 		log_error("Failed to load scene: " + full_scene_path)
 		_exit_with(1)
 		return {}
-	return {"root": scene.instantiate(), "abs": absolute_scene_path, "full": full_scene_path}
+	return {"root": scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN), "abs": absolute_scene_path, "full": full_scene_path}
 
 # TS 侧 normalizeNodePath 传 "/root/Root/X" 形式;scene_root 未挂 SceneTree,需剥前缀。
 # 再剥场景根名前缀(query_scene_tree 拷贝路径含根名,get_node_or_null 相对 scene_root 自身)。
@@ -767,7 +768,7 @@ func batch_add_nodes(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		_exit_with(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
 	var nodes = params.nodes
 	var added_count = 0
 	var failed_count = 0
@@ -872,7 +873,7 @@ func load_sprite(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		_exit_with(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
 
 	var node_path = params.node_path
 	if node_path.begins_with("root/"):
@@ -947,7 +948,7 @@ func export_mesh_library(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		_exit_with(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
 	var mesh_library = MeshLibrary.new()
 
 	var mesh_item_names = params.mesh_item_names if params.has("mesh_item_names") else []
@@ -1029,7 +1030,7 @@ func save_scene(params):
 		log_error("Failed to load scene: " + full_scene_path)
 		_exit_with(1)
 		return
-	var scene_root = scene.instantiate()
+	var scene_root = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
 
 	var save_path = _sanitize_res_path(params.new_path) if params.has("new_path") else full_scene_path
 

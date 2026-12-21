@@ -85,9 +85,13 @@ func handle_class_info(params: Dictionary) -> Dictionary:
 	var class_name_: String = params.get("class", "")
 	if class_name_ == "":
 		return {"error": {"code": -32602, "message": "class is required (e.g. 'Node', 'Sprite2D', 'RigidBody3D')"}}
-	if not ClassDB.class_exists(class_name_):
-		return {"error": {"code": -32604, "message": "Class '%s' does not exist in ClassDB. Use engine.search to find available classes." % class_name_}}
 	var no_inherit: bool = params.get("no_inherit", true)
+	if not ClassDB.class_exists(class_name_):
+		# a project class (class_name in a script) is not in ClassDB
+		var script_info := _script_class_info(class_name_)
+		if not script_info.is_empty():
+			return {"result": script_info}
+		return {"error": {"code": -32604, "message": "Class '%s' does not exist in ClassDB or as a project class_name. Use engine.search to find available classes." % class_name_}}
 	var info: Dictionary = {}
 	info["name"] = class_name_
 	info["parent"] = ClassDB.get_parent_class(class_name_)
@@ -122,7 +126,7 @@ func handle_class_info(params: Dictionary) -> Dictionary:
 				for a in m["args"]:
 					if a is Dictionary and a.has("name"):
 						args_out.append({"name": a["name"], "type": _type_name(int(a.get("type", 0)))})
-			method_out.append({"name": m["name"], "return_type": _type_name(int(m.get("return_type", 0))), "args": args_out})
+			method_out.append({"name": m["name"], "return_type": _return_type_name(m), "args": args_out})
 	info["methods"] = method_out
 	info["method_count"] = method_out.size()
 	# 信号
@@ -161,6 +165,65 @@ func handle_class_info(params: Dictionary) -> Dictionary:
 		info["truncation_hint"] = "Output truncated at %d members per category. Use no_inherit=true to see only own members, or search for a specific class." % MEMBER_LIMIT
 	return {"result": info}
 
+
+
+## Method dictionaries keep the return type in "return" ({type, class_name}), not "return_type".
+func _return_type_name(m: Dictionary) -> String:
+	var ret: Variant = m.get("return", {})
+	if not (ret is Dictionary):
+		return "void"
+	var t := int(ret.get("type", TYPE_NIL))
+	var cls := String(ret.get("class_name", ""))
+	if t == TYPE_OBJECT and cls != "":
+		return cls
+	if t == TYPE_NIL:
+		# NIL with PROPERTY_USAGE_NIL_IS_VARIANT is a Variant return; plain NIL is void
+		return "Variant" if (int(ret.get("usage", 0)) & PROPERTY_USAGE_NIL_IS_VARIANT) else "void"
+	return _type_name(t)
+
+
+## class_info for a script class registered with class_name (own members only).
+func _script_class_info(name: String) -> Dictionary:
+	for entry in ProjectSettings.get_global_class_list():
+		if String(entry.get("class", "")) != name:
+			continue
+		var path := String(entry.get("path", ""))
+		var script: Script = load(path) if path != "" else null
+		if script == null:
+			return {}
+		var props: Array = []
+		for p in script.get_script_property_list():
+			if int(p.get("usage", 0)) & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP):
+				continue
+			props.append({"name": p["name"], "type": _type_name(int(p.get("type", 0))), "class_name": String(p.get("class_name", "")), "exported": (int(p.get("usage", 0)) & PROPERTY_USAGE_EDITOR) != 0})
+		var methods: Array = []
+		for m in script.get_script_method_list():
+			var args_out: Array = []
+			for a in m.get("args", []):
+				args_out.append({"name": a["name"], "type": _type_name(int(a.get("type", 0)))})
+			methods.append({"name": m["name"], "return_type": _return_type_name(m), "args": args_out})
+		var signals: Array = []
+		for sg in script.get_script_signal_list():
+			signals.append(sg["name"])
+		var consts: Dictionary = {}
+		var cmap: Dictionary = script.get_script_constant_map()
+		for k in cmap:
+			var v: Variant = cmap[k]
+			consts[k] = v if (v is int or v is float or v is String or v is bool or v is Dictionary) else str(v)
+		return {
+			"name": name,
+			"script_class": true,
+			"script_path": path,
+			"parent": String(entry.get("base", "")),
+			"native_base": String(script.get_instance_base_type()),
+			"properties": props,
+			"property_count": props.size(),
+			"methods": methods,
+			"method_count": methods.size(),
+			"signals": signals,
+			"constants": consts,
+		}
+	return {}
 
 # substring 匹配类名(不做全方法 sweep——1000+ 类 × property_list 是 O(N) 太慢)。
 # AI 搜到类名后用 class_info 查具体成员。

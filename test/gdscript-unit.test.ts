@@ -459,7 +459,9 @@ describe.skipIf(!hasGodot)('CommandHelpers Array 分量守卫(H-1 editor 第三�
         'var r3 = CommandHelpers.coerce_property_value(n, "position", [3, 4])',
         '_mcp_output("ok_valid", JSON.stringify(r3))',
         'var r4 = CommandHelpers.coerce_property_value(n, "position", null)',
-        '_mcp_output("null_passthrough", JSON.stringify(r4))',
+        '_mcp_output("null_vector", JSON.stringify(r4))',
+        'var r5 = CommandHelpers.coerce_property_value(n, "material", null)',
+        '_mcp_output("null_resource", JSON.stringify(r5))',
         'n.free()',
         '_mcp_done()',
       ].join('\n'),
@@ -471,7 +473,9 @@ describe.skipIf(!hasGodot)('CommandHelpers Array 分量守卫(H-1 editor 第三�
     expect(out(result, 'err_short')).toContain('cannot coerce');
     expect(out(result, 'ok_valid')).toContain('"ok":true');
     expect(out(result, 'ok_valid')).toContain('"value":"(3.0, 4.0)');  // GD JSON.stringify 对 Vector2 序列化为字符串
-    // 非 Array null 输入透传不受守卫影响(守卫拒绝仅限 Array 输入)
-    expect(out(result, 'null_passthrough')).toContain('"ok":true');
+    // Godot resets a Vector2 to (0, 0) on null. Reject this as in the headless path,
+    // while allowing a nullable Resource to be cleared.
+    expect(JSON.parse(out(result, 'null_vector'))).toMatchObject({ ok: false, error: expect.stringContaining('position') });
+    expect(JSON.parse(out(result, 'null_resource'))).toMatchObject({ ok: true, value: null });
   });
 });

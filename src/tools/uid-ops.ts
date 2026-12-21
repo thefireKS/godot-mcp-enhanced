@@ -109,20 +109,42 @@ func _mcp_walk(dir_path: String, exts: Dictionary, skip: Dictionary, out: Array)
 	dir.list_dir_end()
 `;
 
-/** 读文件的旁置 .uid;无文件/坏格式返回 "" */
+/** A file's own uid, from wherever Godot keeps it: the side .uid file (scripts, shaders),
+ *  the [gd_scene]/[gd_resource] header (.tscn/.tres), or the .import file (imported assets).
+ *  "" when it has none. */
 const GD_READ_UID = `
 func _mcp_read_uid(res_path: String) -> String:
-	var uid_path := res_path + ".uid"
-	if not FileAccess.file_exists(uid_path):
+	var side := _mcp_first_uid(res_path + ".uid", false)
+	if side != "":
+		return side
+	var ext := res_path.get_extension().to_lower()
+	if ext == "tscn" or ext == "tres":
+		return _mcp_first_uid(res_path, true)
+	if FileAccess.file_exists(res_path + ".import"):
+		return _mcp_first_uid(res_path + ".import", false, "uid=")
+	return ""
+
+## first uid://… in a file: on its first line only (header) or on the first line starting with prefix
+func _mcp_first_uid(path: String, header_only: bool, prefix: String = "") -> String:
+	if not FileAccess.file_exists(path):
 		return ""
-	var f := FileAccess.open(uid_path, FileAccess.READ)
+	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return ""
-	var line := f.get_line().strip_edges()
+	var found := ""
+	while not f.eof_reached():
+		var line := f.get_line().strip_edges()
+		if prefix == "" or line.begins_with(prefix):
+			var at := line.find("uid://")
+			if at != -1:
+				var end := at + 6
+				while end < line.length() and (line[end] >= "a" and line[end] <= "z" or line[end] >= "0" and line[end] <= "9"):
+					end += 1
+				found = line.substr(at, end - at)
+		if found != "" or header_only:
+			break
 	f.close()
-	if line.begins_with("uid://"):
-		return line
-	return ""
+	return found
 `;
 
 const GD_WRITE_UID = `
@@ -295,6 +317,16 @@ func _initialize():
 		var u := _mcp_read_uid(uid_file.substr(0, uid_file.length() - 4))
 		if u != "":
 			known[u] = true
+	# scenes/resources carry their uid in the header, imported assets in the .import file
+	for tf in text_files:
+		var tf_ext: String = tf.get_extension().to_lower()
+		var own := ""
+		if tf_ext == "tscn" or tf_ext == "tres":
+			own = _mcp_first_uid(tf, true)
+		elif tf_ext == "import":
+			own = _mcp_first_uid(tf, false, "uid=")
+		if own != "":
+			known[own] = true
 	var re := RegEx.new()
 	re.compile("uid://[0-9a-z]+")
 	var dangling: Array = []
@@ -329,7 +361,7 @@ export function getToolDefinitions(): Tool[] {
   return [
     {
       name: 'uid',
-      description: `文件 UID 管理(Godot 4.4+)。scan: 扫描缺 .uid 资源与孤儿 .uid。get: 查文件 UID(批量)。set: 写 .uid(指定 uid/generate 单文件/fix_missing 批量修复)。check_refs: 检测 uid:// 悬空引用(仅对照项目 .uid 集合;uid 悬空但 ext_resource 另有 path fallback 的引用引擎可正常加载,计入 dangling 属诊断提示,非断链)。${NON_PERSIST}`,
+      description: `文件 UID 管理(Godot 4.4+)。scan: 扫描缺 .uid 资源与孤儿 .uid。get: 查文件 UID(批量)。set: 写 .uid(指定 uid/generate 单文件/fix_missing 批量修复)。check_refs: 检测 uid:// 悬空引用(对照 .uid、.tscn/.tres 文件头和 .import;uid 悬空但 ext_resource 另有 path fallback 的引用引擎可正常加载,计入 dangling 属诊断提示,非断链)。${NON_PERSIST}`,
       inputSchema: {
         type: 'object' as const,
         properties: {

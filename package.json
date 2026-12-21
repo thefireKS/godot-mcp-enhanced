@@ -45,6 +45,7 @@
     "version-check": "node scripts/version-sync.mjs --check",
     "pretest": "npm run build",
     "test": "vitest run",
+    "test:stalopxa": "npm run build && vitest run -c vitest.stalopxa.config.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:unit": "vitest run --project unit",
@@ -93,6 +94,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "^20.11.24",
     "@types/pngjs": "^6.0.5",
     "@types/ws": "^8.18.1",

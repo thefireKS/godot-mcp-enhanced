@@ -2,6 +2,7 @@
 // Generates a single GDScript that loads a scene, executes multiple operations,
 // optionally saves, and reports structured results via COMMIT_RESULT prefix.
 
+import { randomUUID } from 'node:crypto';
 import { gdEscape, escapeForGdLiteral } from '../shared/value-serializer.js';
 import { BLOCKED_PROPS } from '../../core/shared/blocked-props.js';
 
@@ -378,6 +379,7 @@ const ALLOWED_COMMIT_NODE_TYPES = new Set([
   // Node2D 系
   'Node2D', 'Sprite2D', 'AnimatedSprite2D',
   'CollisionShape2D', 'Area2D', 'RigidBody2D', 'CharacterBody2D',
+  'TileMapLayer', 'Marker2D', 'StaticBody2D', 'AnimatableBody2D', 'CollisionPolygon2D', 'Polygon2D', 'Line2D', 'Camera2D', 'Path2D', 'PathFollow2D', 'RayCast2D',
   // 播放器/动画/定时
   'AudioStreamPlayer', 'AudioStreamPlayer2D', 'AudioStreamPlayer3D',
   'AnimationPlayer', 'AnimationTree', 'Timer',
@@ -400,6 +402,7 @@ export function generateCommitScript(
   operations: CommitOperation[],
   save: boolean,
   stopOnError: boolean = true,
+  tempId = randomUUID(),
 ): string {
   const hasFill = operations.some(op => op.op === 'tile_fill');
   // 碰撞 op 修改的外部 .tres 资源(去重):save 时逐个原子写盘。
@@ -423,7 +426,16 @@ export function generateCommitScript(
     ? `\tfor _p in [${tilesetPaths.map(p => `"${escapeForGdLiteral(p)}"`).join(', ')}]:\n\t\tvar _tres = load(_p)\n\t\tif _tres != null:\n\t\t\tvar _te := _save_resource(_tres, _p)\n\t\t\tif _te != OK:\n\t\t\t\terr = _te\n`
     : '';
   const saveBlock = save
-    ? `\t# --- Save ---\n\tvar packed = PackedScene.new()\n\tpacked.pack(inst)\n\tvar _full := "${sp}"\n\tvar _ext := _full.get_extension()\n\tvar _tmp := _full + ".tmp." + _ext\n\tif FileAccess.file_exists(_tmp):\n\t\tDirAccess.remove_absolute(_tmp)\n\tvar err := ResourceSaver.save(packed, _tmp)\n\tif err != OK:\n\t\tDirAccess.remove_absolute(_tmp)\n\telse:\n\t\tvar _ren := DirAccess.rename_absolute(_tmp, _full)\n\t\tif _ren != OK:\n\t\t\tDirAccess.remove_absolute(_tmp)\n\t\t\terr = _ren\n${tilesetSaveBlock}\tprint("COMMIT_RESULT: " + JSON.stringify({"success": err == OK, "saved": err == OK, "results": _results}))`
+    ? `\t# --- Save ---
+\tvar packed = PackedScene.new()
+\tvar err := packed.pack(inst)
+\tvar _full := "${sp}"
+\tvar _tmp := _full + ".tmp.${tempId}." + _full.get_extension()
+\tif err == OK:
+\t\terr = ResourceSaver.save(packed, _tmp)
+\tif err == OK:
+\t\terr = DirAccess.rename_absolute(_tmp, _full)
+${tilesetSaveBlock}\tprint("COMMIT_RESULT: " + JSON.stringify({"success": err == OK, "saved": err == OK, "results": _results}))`
     : `\tprint("COMMIT_RESULT: " + JSON.stringify({"success": true, "saved": false, "results": _results}))`;
 
   const fillHelper = hasFill
@@ -431,7 +443,14 @@ export function generateCommitScript(
     : '';
 
   const saveResHelper = (save && tilesetPaths.length > 0)
-    ? `\nfunc _save_resource(res, full: String) -> int:\n\tvar tmp := full + ".tmp." + full.get_extension()\n\tif FileAccess.file_exists(tmp):\n\t\tDirAccess.remove_absolute(tmp)\n\tvar e := ResourceSaver.save(res, tmp)\n\tif e != OK:\n\t\tDirAccess.remove_absolute(tmp)\n\t\treturn e\n\tvar ren := DirAccess.rename_absolute(tmp, full)\n\tif ren != OK:\n\t\tDirAccess.remove_absolute(tmp)\n\t\treturn ren\n\treturn OK\n`
+    ? `
+func _save_resource(res, full: String) -> int:
+\tvar tmp := full + ".tmp.${tempId}." + full.get_extension()
+\tvar e := ResourceSaver.save(res, tmp)
+\tif e != OK:
+\t\treturn e
+\treturn DirAccess.rename_absolute(tmp, full)
+`
     : '';
 
   const stopBlock = stopOnError
@@ -449,7 +468,7 @@ func _initialize():
 \t\tprint("COMMIT_RESULT: " + JSON.stringify({"success": false, "saved": false, "error": "Failed to load scene", "results": []}))
 \t\tquit()
 \t\treturn
-\tvar inst = scene.instantiate()
+\tvar inst = scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
 ${opBlocks.join('\n')}${stopBlock}
 ${saveBlock}
 \tquit()

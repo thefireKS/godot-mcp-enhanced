@@ -12,7 +12,7 @@
  * container/VM isolation + GODOT_MCP_ALLOW_UNSAFE=false.
  */
 
-import { existsSync, readFileSync, writeFileSync, renameSync } from 'fs';
+import { existsSync, readFileSync, statSync, type BigIntStats, writeFileSync, renameSync } from 'fs';
 import { join } from 'path';
 import { tokenize, classifyFirstArgument } from './gdscript-scanner.js';
 import { getLogger } from './logger.js';
@@ -129,8 +129,7 @@ export function escapeRegExp(str: string): string {
 
 // ─── Autoload auto-detection ─────────────────────────────────────────────────
 
-let _autoloadCache: { projectPath: string; names: string[]; ts: number } | null = null;
-const AUTOLOAD_CACHE_TTL = 30_000;
+let _autoloadCache: { projectPath: string; names: string[]; stat: BigIntStats } | null = null;
 
 /** @internal 测试用：重置缓存 */
 export function _resetAutoloadCache(): void {
@@ -142,13 +141,18 @@ export function _resetAutoloadCache(): void {
  * 全面 try-catch：任何错误返回空数组。
  */
 export function parseAutoloadNames(projectPath: string): string[] {
-  const now = Date.now();
-  if (_autoloadCache && _autoloadCache.projectPath === projectPath && now - _autoloadCache.ts < AUTOLOAD_CACHE_TTL) {
-    return _autoloadCache.names;
-  }
   try {
     const configPath = join(projectPath, 'project.godot');
-    if (!existsSync(configPath)) return [];
+    // Bridge 安装和卸载会原子替换文件，编辑器也可能原地改写。
+    const stat = statSync(configPath, { bigint: true, throwIfNoEntry: false });
+    if (!stat) return [];
+    if (_autoloadCache?.projectPath === projectPath) {
+      const prev = _autoloadCache.stat;
+      if (prev.ino === stat.ino && prev.size === stat.size &&
+          prev.mtimeNs === stat.mtimeNs && prev.ctimeNs === stat.ctimeNs) {
+        return _autoloadCache.names;
+      }
+    }
     const content = readFileSync(configPath, 'utf-8');
     const names: string[] = [];
     let inAutoload = false;
@@ -163,7 +167,7 @@ export function parseAutoloadNames(projectPath: string): string[] {
         if (kvMatch) names.push(kvMatch[1]!);
       }
     }
-    _autoloadCache = { projectPath, names, ts: now };
+    _autoloadCache = { projectPath, names, stat };
     return names;
   } catch {
     return [];

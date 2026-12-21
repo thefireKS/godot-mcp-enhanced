@@ -1,5 +1,7 @@
 // Scene tool shared helpers.
 
+import { extname } from 'node:path';
+import { rmSync } from 'node:fs';
 import type { ToolResult } from '../../types.js';
 import { opsErrorResult } from '../shared.js';
 import { gdEscape, valueToGd } from '../shared.js';
@@ -103,4 +105,13 @@ export function inferSceneRootName(tscnContent: string, sceneRelPath: string): s
   const base = sceneRelPath.split('/').pop() ?? '';
   const fromFile = base.replace(/\.tscn$/i, '');
   return fromFile || undefined;
+}
+
+/** GDScript 沙箱禁止删除文件。由服务端清理本次原子保存失败后留下的临时文件。 */
+export function cleanSceneTemps(targets: string[], id: string): void {
+  for (const target of targets) {
+    try {
+      rmSync(`${target}.tmp.${id}${extname(target)}`, { force: true });
+    } catch { /* 清理失败不能覆盖保存失败的原因。 */ }
+  }
 }

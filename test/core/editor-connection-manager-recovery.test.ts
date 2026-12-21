@@ -24,6 +24,7 @@ vi.mock('../../src/core/port-listener-owner.js', () => ({
 }));
 
 vi.mock('../../src/core/editor-auth.js', () => ({
+  readEditorSecret: () => null,
   waitForEditorSecret: vi.fn(),
 }));
 
